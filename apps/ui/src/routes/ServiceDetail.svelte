@@ -6,7 +6,9 @@
   import Icon from "../lib/design/Icon.svelte";
   import Monogram from "../lib/design/Monogram.svelte";
   import Sheet from "../lib/design/Sheet.svelte";
+  import { redeployTarget } from "../lib/deploy";
   import { bytes } from "../lib/format";
+  import { navigate } from "../lib/router";
   import {
     hostMembers,
     hostsOf,
@@ -17,6 +19,7 @@
     placementReady,
     plain,
     samePlacement,
+    validServiceName,
   } from "../lib/service";
   import { members, refreshNow, services, toast } from "../lib/stores";
   import OutboundEditor from "./OutboundEditor.svelte";
@@ -157,6 +160,12 @@
     toast(`Purged ${name}'s data`);
     await refreshNow();
   }
+
+  /** Deploy picks up the target when its sheet opens: a new payload for this service. */
+  function redeploy() {
+    redeployTarget.set(svc ? { name, kind: svc.kind, placement: svc.placement } : { name });
+    navigate({ name: "deploy" });
+  }
 </script>
 
 <Sheet {open} title={name} wide {onclose}>
@@ -183,6 +192,11 @@
           </div>
         </dl>
         {#if here.detail}<p class="failure mono">{here.detail}</p>{/if}
+      </section>
+
+      <section class="redeploy" aria-label="Redeploy">
+        <p>Pick a new file or folder for {name}. Its name and settings stay.</p>
+        <Button variant="primary" onclick={redeploy}>Redeploy…</Button>
       </section>
 
       <section class="block" aria-labelledby="hosts-h">
@@ -309,7 +323,10 @@
     <div class="gone">
       <p class="gone-title">{name} isn't deployed.</p>
       <p>Any data it left stays on your devices until you purge it.</p>
-      <div>
+      <div class="gone-actions">
+        {#if validServiceName(name)}
+          <Button variant="primary" onclick={redeploy}>Deploy again</Button>
+        {/if}
         <Button variant="danger" onclick={() => (confirm = "purge")}>Purge data…</Button>
       </div>
     </div>
@@ -392,6 +409,21 @@
     color: var(--danger);
     font-size: var(--fs-xs);
     overflow-wrap: anywhere;
+  }
+
+  .redeploy {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-4);
+    padding: var(--s-4);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+  }
+  .redeploy p {
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
   }
 
   .block {
@@ -486,9 +518,15 @@
     font-size: var(--fs-lg);
     font-weight: var(--fw-semibold);
   }
+  .gone-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+  }
 
   @media (max-width: 639px) {
-    .danger-row {
+    .danger-row,
+    .redeploy {
       flex-direction: column;
       align-items: stretch;
     }

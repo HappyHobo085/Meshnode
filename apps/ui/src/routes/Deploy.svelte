@@ -25,7 +25,15 @@
     placementReady,
     validServiceName,
   } from "../lib/service";
-  import { deployState, dismissDeploy, startDeploy, watchDeploy } from "../lib/deploy";
+  import {
+    deployState,
+    dismissDeploy,
+    redeployTarget,
+    startDeploy,
+    takeRedeployTarget,
+    watchDeploy,
+    type RedeployTarget,
+  } from "../lib/deploy";
   import { members, services } from "../lib/stores";
   import PlacementEditor from "./PlacementEditor.svelte";
 
@@ -43,9 +51,25 @@
     { step: "name", label: "Name" },
     { step: "placement", label: "Placement" },
   ];
+  const SOURCES: { kind: Kind; title: string; help: string; icon: "folder" | "file" }[] = [
+    {
+      kind: "static",
+      title: "A site folder",
+      help: "HTML, CSS and images, served as they are.",
+      icon: "folder",
+    },
+    {
+      kind: "wasm",
+      title: "A .wasm module",
+      help: "A program that answers HTTP requests.",
+      icon: "file",
+    },
+  ];
 
   const uid = $props.id();
   const nameId = `deploy-name-${uid}`;
+  const sourceId = `deploy-sources-${uid}`;
+  const whereId = `deploy-where-${uid}`;
 
   let platform = $state<Platform | null>(null);
   let platformReady: Promise<Platform | null> = Promise.resolve(null);
@@ -54,6 +78,11 @@
     void platformReady.then((p) => (platform = p));
   });
 
+  // Set when a service detail asked for a new payload. Its name is fixed and its kind cannot
+  // change; a gone service has neither, so both kinds are offered. `redeployPending` means the
+  // target has been taken from the store but a sending/done deploy got in the way of using it.
+  let target = $state<RedeployTarget | null>(null);
+  let redeployPending = false;
   let step = $state<Step>("source");
   let source = $state<{ kind: Kind; path: string } | null>(null);
   let name = $state("");
@@ -71,11 +100,30 @@
   );
   const failure = $derived(current?.status === "failed" ? (current.error ?? null) : null);
 
+  // An invalid name (e.g. one supplied in a URL) still needs the name step to fix it.
+  const redeploy = $derived(target !== null && validServiceName(target.name));
   const existing = $derived($services.find((s) => s.name === name.trim()) ?? null);
   const hosts = $derived(hostMembers($members));
-  const stepIndex = $derived(STEPS.findIndex((s) => s.step === view));
+  const steps = $derived(redeploy ? STEPS.filter((s) => s.step !== "name") : STEPS);
+  const sources = $derived.by(() => {
+    const kind = target?.kind;
+    return kind ? SOURCES.filter((s) => s.kind === kind) : SOURCES;
+  });
+  const stepIndex = $derived(steps.findIndex((s) => s.step === view));
 
-  function reset() {
+  /** Only another deploy's finished outcome may put an unused target back in the store. */
+  function rearmTarget() {
+    if (redeployPending && target) {
+      const d = get(deployState);
+      if (d?.status === "done" && d.name !== target.name) redeployTarget.set(target);
+    }
+    redeployPending = false;
+  }
+
+  function reset({ rearm = true }: { rearm?: boolean } = {}) {
+    if (rearm) rearmTarget();
+    else redeployPending = false;
+    target = null;
     step = "source";
     source = null;
     name = "";
@@ -96,24 +144,42 @@
     step = "placement";
   }
 
-  // Every opening starts at the first step, unless a failure is waiting to be seen.
+  // Every opening starts at the first step, unless a redeploy or a failure is waiting.
   $effect(() => {
     if (!open) return;
     untrack(() => {
-      reset();
-      adopt();
+      const pending = takeRedeployTarget();
+      reset({ rearm: false });
+      if (pending) {
+        target = pending;
+        redeployPending = true;
+        name = pending.name;
+      } else {
+        adopt();
+      }
     });
-    return watchDeploy();
+    const release = watchDeploy();
+    // A bare link or browser Back closes the sheet without calling close(); this covers them.
+    return () => {
+      release();
+      rearmTarget();
+    };
   });
 
-  // A deploy that fails while the sheet is open lands back on its placement step.
+  // A deploy that fails while the sheet is open lands back on its placement step. A pending
+  // redeploy keeps its own name: a failure from another service must not take it over.
   $effect(() => {
-    if (open && $deployState?.status === "failed") untrack(adopt);
+    if (open && !target && $deployState?.status === "failed") untrack(adopt);
   });
 
   async function focus(id: string) {
     await tick();
     document.getElementById(id)?.focus();
+  }
+
+  async function focusSource() {
+    await tick();
+    document.getElementById(sourceId)?.querySelector<HTMLElement>("button")?.focus();
   }
 
   async function pick(kind: Kind) {
@@ -131,10 +197,28 @@
       // Cancelling the picker is a choice, not an error: stay here, quietly.
       if (!path) return;
       source = { kind, path };
-      name = nameFromPath(path);
       nameError = null;
-      step = "name";
-      void focus(nameId);
+      redeployPending = false;
+      if (target) {
+        // The service's name and placement are fixed; only its payload changes.
+        name = target.name;
+        if (redeploy) {
+          placement = target.placement ?? { kind: "allHosts" };
+          placementTouched = true;
+          step = "placement";
+          // The activated button is gone on this step; focus the new step's heading.
+          void focus(whereId);
+        } else {
+          // An invalid name from a URL must be made good before anything is deployed.
+          nameError = NAME_RULE;
+          step = "name";
+          void focus(nameId);
+        }
+      } else {
+        name = nameFromPath(path);
+        step = "name";
+        void focus(nameId);
+      }
     } catch (e) {
       const err = toUiError(e);
       if (err.code !== "pickerCancelled" && err.code !== "cancelled") pickError = err;
@@ -172,11 +256,27 @@
 
   /** Start again from the first step, forgetting a finished deploy. */
   function another() {
+    // Re-arm before dismissing: the outcome that displaced the target lives in that state.
+    rearmTarget();
     dismissDeploy();
-    reset();
+    reset({ rearm: false });
+  }
+
+  /** "Change" keeps a redeploy's fixed name and kind; a fresh deploy starts over. */
+  function change() {
+    if (target) {
+      source = null;
+      step = "source";
+      pickError = null;
+    } else {
+      another();
+    }
+    void focusSource();
   }
 
   function close() {
+    // Re-arm before dismissing: closing this way and route changes must behave the same.
+    rearmTarget();
     // "Done" has been seen; a failure stays (the Services list keeps showing it).
     if (get(deployState)?.status === "done") dismissDeploy();
     onclose();
@@ -187,7 +287,7 @@
   <div class="deploy">
     {#if stepIndex >= 0}
       <ol class="steps" aria-label="Steps">
-        {#each STEPS as s, i (s.step)}
+        {#each steps as s, i (s.step)}
           <li
             class={{ done: i < stepIndex, current: i === stepIndex }}
             aria-current={i === stepIndex ? "step" : undefined}
@@ -206,34 +306,25 @@
         <Icon name={source.kind === "static" ? "folder" : "file"} size={18} />
         <span class="picked-path mono truncate" title={source.path}>{displayPath(source.path)}</span
         >
-        <button type="button" class="change" onclick={another}>Change</button>
+        <button type="button" class="change" onclick={change}>Change</button>
       </div>
     {/if}
 
     {#if view === "source"}
-      <div class="sources">
-        <button
-          type="button"
-          class="source"
-          disabled={picking !== null}
-          aria-busy={picking === "static" || undefined}
-          onclick={() => pick("static")}
-        >
-          <span class="source-icon"><Icon name="folder" size={26} /></span>
-          <span class="source-title">A site folder</span>
-          <span class="source-help">HTML, CSS and images, served as they are.</span>
-        </button>
-        <button
-          type="button"
-          class="source"
-          disabled={picking !== null}
-          aria-busy={picking === "wasm" || undefined}
-          onclick={() => pick("wasm")}
-        >
-          <span class="source-icon"><Icon name="file" size={26} /></span>
-          <span class="source-title">A .wasm module</span>
-          <span class="source-help">A program that answers HTTP requests.</span>
-        </button>
+      <div class="sources" id={sourceId} class:one={sources.length === 1}>
+        {#each sources as s (s.kind)}
+          <button
+            type="button"
+            class="source"
+            disabled={picking !== null}
+            aria-busy={picking === s.kind || undefined}
+            onclick={() => pick(s.kind)}
+          >
+            <span class="source-icon"><Icon name={s.icon} size={26} /></span>
+            <span class="source-title">{s.title}</span>
+            <span class="source-help">{s.help}</span>
+          </button>
+        {/each}
       </div>
       {#if pickError}
         <p class="error" role="alert">
@@ -262,8 +353,14 @@
       </form>
     {:else if view === "placement"}
       <div class="form">
+        {#if redeploy && existing}
+          <p class="note">
+            Replaces {existing.name} v{existing.version} with v{existing.version + 1}. Its limits
+            and outbound list stay.
+          </p>
+        {/if}
         <div class="where">
-          <h3>Where should <span class="mono">{name}</span> run?</h3>
+          <h3 id={whereId} tabindex="-1">Where should <span class="mono">{name}</span> run?</h3>
           <PlacementEditor
             value={placement}
             onchange={(p) => {
@@ -274,15 +371,17 @@
             service={name}
           />
         </div>
-        {#if failure}
+        {#if failure && (!redeploy || current?.name === name)}
           <div class="failed" role="alert">
-            <strong>Couldn't deploy {name}</strong>
+            <strong>Couldn't deploy {current?.name}</strong>
             <span class="failed-msg">{failure.message}</span>
             {#if failure.hint}<span class="hint">{failure.hint}</span>{/if}
           </div>
         {/if}
         <div class="actions">
-          <Button variant="ghost" onclick={() => (step = "name")}>Back</Button>
+          <Button variant="ghost" onclick={() => (step = redeploy ? "source" : "name")}>
+            Back
+          </Button>
           <Button variant="primary" disabled={!placementReady(placement)} onclick={deploy}>
             <Icon name="upload" size={18} />Deploy {name}
           </Button>
@@ -406,6 +505,10 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
     gap: var(--s-3);
+  }
+  /* One permitted kind still reads as one choice, not a full-width banner. */
+  .sources.one {
+    grid-template-columns: minmax(0, 340px);
   }
   .source {
     display: grid;

@@ -17,7 +17,7 @@ vi.mock("../lib/api", async (importOriginal) => ({
   api,
 }));
 
-import { deployState, resetDeployForTests, startDeploy } from "../lib/deploy";
+import { deployState, redeployTarget, resetDeployForTests, startDeploy } from "../lib/deploy";
 import { members, services, status, toasts } from "../lib/stores";
 import Deploy from "./Deploy.svelte";
 
@@ -270,4 +270,282 @@ it("deploy_fail_after_close_shows_in_the_reopened_sheet", async () => {
   expect(alert).toHaveTextContent("Leave large files out of the site folder.");
   // Back on its placement step, ready to try again.
   expect(screen.getByRole("button", { name: "Deploy blog" })).toBeEnabled();
+});
+
+it("redeploy_prefills_placement_and_skips_the_name_step", async () => {
+  const placed = service({
+    name: "blog",
+    kind: "static",
+    version: 2,
+    placement: { kind: "nodes", ids: ["aa11"] },
+  });
+  services.set([placed]);
+  redeployTarget.set({ name: "blog", kind: "static", placement: placed.placement });
+  api.desktop.pickFolder.mockResolvedValue("C:/Sites/blog-v3");
+  api.desktop.deployStaticDir.mockResolvedValue(service({ name: "blog", version: 3 }));
+  open();
+
+  // The name is already known, so neither the step nor the field appears.
+  expect(screen.getByRole("list", { name: "Steps" })).not.toHaveTextContent("Name");
+  expect(screen.queryByRole("button", { name: /wasm/i })).toBeNull();
+
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  expect(screen.queryByLabelText("Service name")).toBeNull();
+  expect(screen.getByRole("radio", { name: "Chosen hosts" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Desk" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText(/replaces blog v2 with v3/i)).toBeInTheDocument();
+
+  await fireEvent.click(screen.getByRole("button", { name: "Deploy blog" }));
+  expect(api.desktop.deployStaticDir).toHaveBeenCalledWith(
+    "C:/Sites/blog-v3",
+    "blog",
+    { limits: placed.limits, placement: placed.placement, outbound: placed.outbound },
+    expect.any(Function),
+  );
+  expect(get(redeployTarget)).toBeNull();
+});
+
+it("redeploy_of_a_deployed_service_offers_only_its_own_kind", async () => {
+  const worker = service({
+    name: "worker",
+    kind: "wasm",
+    version: 4,
+    placement: { kind: "tags", tags: ["desktop"] },
+    limits: { memoryMb: 128, requestTimeoutMs: 2500, maxBodyBytes: 16 * 1024 * 1024 },
+    outbound: ["db.lan:5432"],
+  });
+  services.set([worker]);
+  redeployTarget.set({ name: "worker", kind: "wasm", placement: worker.placement });
+  api.desktop.pickFile.mockResolvedValue("D:/build/worker-v5.wasm");
+  api.deployWasmFile.mockResolvedValue(service({ name: "worker", kind: "wasm", version: 5 }));
+  open();
+
+  expect(screen.queryByRole("button", { name: /site folder/i })).toBeNull();
+  expect(screen.getByRole("button", { name: /wasm/i })).toBeInTheDocument();
+
+  await fireEvent.click(screen.getByRole("button", { name: /wasm/i }));
+  expect(api.desktop.pickFile).toHaveBeenCalledWith("wasm");
+  expect(screen.queryByLabelText("Service name")).toBeNull();
+  expect(await screen.findByRole("radio", { name: "Hosts with tags" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "desktop" })).toHaveAttribute("aria-pressed", "true");
+
+  await fireEvent.click(screen.getByRole("button", { name: "Deploy worker" }));
+  expect(api.deployWasmFile).toHaveBeenCalledWith("D:/build/worker-v5.wasm", "worker", {
+    limits: worker.limits,
+    placement: worker.placement,
+    outbound: worker.outbound,
+  });
+});
+
+it("deploy_again_without_a_kind_offers_both_kinds", async () => {
+  services.set([]);
+  redeployTarget.set({ name: "gone" });
+  api.desktop.pickFolder.mockResolvedValue(null);
+  api.desktop.pickFile.mockResolvedValue("D:/build/gone.wasm");
+  api.deployWasmFile.mockResolvedValue(service({ name: "gone", kind: "wasm" }));
+  open();
+
+  expect(screen.getByRole("button", { name: /site folder/i })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /wasm/i })).toBeInTheDocument();
+
+  // Both pickers are reachable; cancelling the folder leaves the fixed name untouched.
+  await fireEvent.click(screen.getByRole("button", { name: /site folder/i }));
+  await vi.waitFor(() => expect(api.desktop.pickFolder).toHaveBeenCalled());
+  expect(screen.queryByLabelText("Service name")).toBeNull();
+
+  await fireEvent.click(screen.getByRole("button", { name: /wasm/i }));
+  expect(screen.getByRole("radio", { name: "All hosts" })).toBeChecked();
+  await fireEvent.click(screen.getByRole("button", { name: "Deploy gone" }));
+  expect(api.deployWasmFile).toHaveBeenCalledWith("D:/build/gone.wasm", "gone", {
+    limits: DEFAULT_LIMITS,
+    placement: { kind: "allHosts" },
+    outbound: [],
+  });
+});
+
+it("redeploy_keeps_its_name_and_hides_an_older_deploy_failure", async () => {
+  deployState.set({
+    name: "first",
+    kind: "static",
+    path: "C:/Sites/first",
+    opts: { limits: DEFAULT_LIMITS, placement: { kind: "allHosts" }, outbound: [] },
+    platform: "desktop-windows",
+    bytes: 0,
+    status: "failed",
+    error: { code: "invalidArgument", message: "old failure", hint: null, reason: null },
+  });
+  services.set([service({ name: "blog", kind: "static" })]);
+  redeployTarget.set({ name: "blog", kind: "static", placement: { kind: "allHosts" } });
+  api.desktop.pickFolder.mockResolvedValue("C:/Sites/blog-v2");
+  api.desktop.deployStaticDir.mockResolvedValue(service({ name: "blog", version: 2 }));
+  open();
+
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  expect(screen.queryByLabelText("Service name")).toBeNull();
+  // The failure belongs to "first", not to this redeploy's "blog".
+  expect(screen.queryByText(/old failure/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "Deploy blog" }));
+  expect(api.desktop.deployStaticDir).toHaveBeenCalledWith(
+    "C:/Sites/blog-v2",
+    "blog",
+    expect.objectContaining({ placement: { kind: "allHosts" } }),
+    expect.any(Function),
+  );
+});
+
+it("change_keeps_a_redeploys_name_and_kind", async () => {
+  services.set([service({ name: "blog", kind: "static" })]);
+  redeployTarget.set({ name: "blog", kind: "static", placement: { kind: "allHosts" } });
+  api.desktop.pickFolder
+    .mockResolvedValueOnce("C:/Sites/one")
+    .mockResolvedValueOnce("C:/Sites/two");
+  open();
+
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  expect(screen.getByRole("radio", { name: "All hosts" })).toBeChecked();
+  await fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.queryByRole("button", { name: /wasm/i })).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: /site folder/i }));
+  expect(screen.queryByLabelText("Service name")).toBeNull();
+  expect(screen.getByRole("button", { name: "Deploy blog" })).toBeInTheDocument();
+});
+
+it("a_later_plain_deploy_still_asks_for_a_name", async () => {
+  redeployTarget.set({ name: "blog", kind: "static", placement: { kind: "allHosts" } });
+  api.desktop.pickFolder.mockResolvedValue("C:/Sites/blog-v2");
+  const view = render(Deploy, { open: true, onclose: vi.fn() });
+  expect(screen.queryByLabelText("Service name")).toBeNull();
+
+  // Picking consumes the redeploy intent; closing after that leaves nothing to re-arm.
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  expect(screen.queryByLabelText("Service name")).toBeNull();
+  await view.rerender({ open: false, onclose: vi.fn() });
+  await view.rerender({ open: true, onclose: vi.fn() });
+
+  api.desktop.pickFolder.mockResolvedValue("C:/Sites/fresh");
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  expect(await screen.findByLabelText("Service name")).toHaveValue("fresh");
+  expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Name");
+  await fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByRole("button", { name: /wasm/i })).toBeInTheDocument();
+});
+
+it("abandoned_redeploy_does_not_hijack_the_next_plain_deploy", async () => {
+  redeployTarget.set({ name: "blog", kind: "static", placement: { kind: "allHosts" } });
+  const view = render(Deploy, { open: true, onclose: vi.fn() });
+  expect(screen.queryByLabelText("Service name")).toBeNull();
+
+  // No pick, no displacing outcome: closing abandons the request.
+  await view.rerender({ open: false, onclose: vi.fn() });
+  await view.rerender({ open: true, onclose: vi.fn() });
+  api.desktop.pickFolder.mockResolvedValue("C:/Sites/fresh");
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  expect(await screen.findByLabelText("Service name")).toHaveValue("fresh");
+  await fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByRole("button", { name: /wasm/i })).toBeInTheDocument();
+});
+
+it("redeploy_shows_a_failure_of_its_own_service", async () => {
+  deployState.set({
+    name: "blog",
+    kind: "static",
+    path: "C:/Sites/blog-v1",
+    opts: { limits: DEFAULT_LIMITS, placement: { kind: "allHosts" }, outbound: [] },
+    platform: "desktop-windows",
+    bytes: 0,
+    status: "failed",
+    error: { code: "invalidArgument", message: "same failure", hint: null, reason: null },
+  });
+  services.set([service({ name: "blog", kind: "static" })]);
+  redeployTarget.set({ name: "blog", kind: "static", placement: { kind: "allHosts" } });
+  api.desktop.pickFolder.mockResolvedValue("C:/Sites/blog-v2");
+  open();
+
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn't deploy blog");
+  expect(alert).toHaveTextContent("same failure");
+});
+
+it("redeploy_target_survives_another_deploy_finishing", async () => {
+  let finish: (s: unknown) => void = () => {};
+  api.desktop.deployStaticDir.mockImplementation(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  startDeploy({
+    name: "other",
+    kind: "static",
+    path: "C:/Sites/other",
+    opts: { limits: DEFAULT_LIMITS, placement: { kind: "allHosts" }, outbound: [] },
+    platform: "desktop-windows",
+  });
+  const target = { name: "blog", kind: "static", placement: { kind: "allHosts" } } as const;
+  redeployTarget.set({ ...target });
+  services.set([service({ name: "blog", kind: "static" })]);
+  open();
+
+  expect(await screen.findByRole("progressbar", { name: "Deploying other" })).toBeInTheDocument();
+  finish(service({ name: "other" }));
+  expect(await screen.findByRole("button", { name: "Deploy another" })).toBeInTheDocument();
+  await fireEvent.click(screen.getByRole("button", { name: "Deploy another" }));
+
+  expect(get(redeployTarget)).toEqual(target);
+});
+
+it("redeploy_target_survives_a_route_change_from_the_open_link", async () => {
+  let finish: (s: unknown) => void = () => {};
+  api.desktop.deployStaticDir.mockImplementation(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  startDeploy({
+    name: "other",
+    kind: "static",
+    path: "C:/Sites/other",
+    opts: { limits: DEFAULT_LIMITS, placement: { kind: "allHosts" }, outbound: [] },
+    platform: "desktop-windows",
+  });
+  const target = { name: "blog", kind: "static", placement: { kind: "allHosts" } } as const;
+  redeployTarget.set({ ...target });
+  const view = render(Deploy, { open: true, onclose: vi.fn() });
+
+  expect(await screen.findByRole("progressbar", { name: "Deploying other" })).toBeInTheDocument();
+  finish(service({ name: "other" }));
+  const link = await screen.findByRole("link", { name: "Open other" });
+  await fireEvent.click(link);
+  // A bare link changes the route; the parent closes the sheet without calling close().
+  await view.rerender({ open: false, onclose: vi.fn() });
+
+  expect(get(redeployTarget)).toEqual(target);
+});
+
+it("invalid_redeploy_target_name_keeps_the_name_step", async () => {
+  services.set([]);
+  redeployTarget.set({ name: "BOGUS!", kind: "static", placement: { kind: "allHosts" } });
+  api.desktop.pickFolder.mockResolvedValue("C:/Sites/fixed");
+  open();
+
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  const field = await screen.findByLabelText("Service name");
+  expect(field).toHaveValue("BOGUS!");
+  expect(screen.getByRole("alert")).toHaveTextContent(/lowercase letters/i);
+  expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Name");
+  expect(screen.queryByRole("radio", { name: "All hosts" })).toBeNull();
+});
+
+it("redeploy_pick_and_change_keep_focus_in_the_sheet", async () => {
+  services.set([service({ name: "blog", kind: "static" })]);
+  redeployTarget.set({ name: "blog", kind: "static", placement: { kind: "allHosts" } });
+  api.desktop.pickFolder.mockResolvedValue("C:/Sites/blog-v2");
+  open();
+
+  await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
+  await vi.waitFor(() => {
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.tagName).toBe("H3");
+    expect(focused).toHaveTextContent(/Where should blog run/i);
+    expect(screen.getByRole("dialog")).toContainElement(focused);
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  await vi.waitFor(() => expect(document.activeElement).toHaveClass("source"));
 });

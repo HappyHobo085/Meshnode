@@ -1,7 +1,14 @@
 // The deploy in flight, kept outside any component: closing the Deploy sheet, starting over
 // or leaving the Services screen must not lose its progress or its outcome.
 import { get, writable } from "svelte/store";
-import { api, toUiError, type DeployOptsDto, type Platform, type UiError } from "./api";
+import {
+  api,
+  toUiError,
+  type DeployOptsDto,
+  type PlacementDto,
+  type Platform,
+  type UiError,
+} from "./api";
 import type { ServiceKindDto } from "./generated/ServiceKindDto";
 import { refreshNow, toast } from "./stores";
 
@@ -23,6 +30,26 @@ export interface DeployState extends DeployRequest {
 
 /** `null` when no deploy is running and no outcome is waiting to be seen. */
 export const deployState = writable<DeployState | null>(null);
+
+/**
+ * A service that asked to be redeployed. `kind` and `placement` are absent when the service is
+ * gone, so Deploy can offer both kinds and start from the default placement.
+ */
+export interface RedeployTarget {
+  name: string;
+  kind?: ServiceKindDto;
+  placement?: PlacementDto;
+}
+
+/** Set by a service's detail sheet; taken by Deploy when it opens. */
+export const redeployTarget = writable<RedeployTarget | null>(null);
+
+/** Takes the pending target once, so the next plain deploy is unaffected. */
+export function takeRedeployTarget(): RedeployTarget | null {
+  const target = get(redeployTarget);
+  redeployTarget.set(null);
+  return target;
+}
 
 let run = 0;
 /** Open Deploy sheets: with one open the sheet shows "done", otherwise a toast does. */
@@ -87,4 +114,5 @@ export function resetDeployForTests(): void {
   run++;
   watchers = 0;
   deployState.set(null);
+  redeployTarget.set(null);
 }

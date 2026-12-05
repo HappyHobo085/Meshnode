@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { running } from "./routes/fixtures";
+import { member, running, service } from "./routes/fixtures";
 
 const api = vi.hoisted(() => ({
   platform: vi.fn(),
@@ -23,7 +23,7 @@ vi.mock("./lib/api", async (importOriginal) => ({
 import App from "./App.svelte";
 import { resetOtherNodeNoticeForTests } from "./lib/connection";
 import { route } from "./lib/router";
-import { banner, status } from "./lib/stores";
+import { banner, members, services, status } from "./lib/stores";
 
 let app: ReturnType<typeof render> | null = null;
 
@@ -39,6 +39,8 @@ beforeEach(() => {
   resetOtherNodeNoticeForTests();
   status.set(null);
   banner.set(null);
+  members.set([]);
+  services.set([]);
   api.platform.mockResolvedValue("desktop-windows");
   api.members.mockResolvedValue([]);
   api.services.mockResolvedValue([]);
@@ -137,4 +139,24 @@ it("app_removed_device_home_explains_and_offers_reset", async () => {
   await settle();
   expect(api.resetIdentity).toHaveBeenCalledTimes(1);
   expect(get(route).name).toBe("first-run");
+});
+
+it("app_redeploy_handoff_closes_detail_and_opens_deploy", async () => {
+  api.status.mockResolvedValue(running());
+  api.members.mockResolvedValue([member({ id: "aa11", name: "Desk", isSelf: true })]);
+  api.services.mockResolvedValue([service({ name: "blog", kind: "static" })]);
+  members.set([member({ id: "aa11", name: "Desk", isSelf: true })]);
+  services.set([service({ name: "blog", kind: "static" })]);
+  history.replaceState(null, "", "#/services/blog");
+  dispatchEvent(new HashChangeEvent("hashchange"));
+  app = render(App);
+  await settle();
+
+  expect(screen.getByRole("dialog", { name: "blog" })).toBeInTheDocument();
+  await fireEvent.click(screen.getByRole("button", { name: "Redeploy…" }));
+  await vi.waitFor(() => expect(get(route).name).toBe("deploy"));
+  await settle();
+
+  expect(screen.queryByRole("dialog", { name: "blog" })).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Deploy a service" })).toBeInTheDocument();
 });

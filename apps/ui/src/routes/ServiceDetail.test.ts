@@ -19,6 +19,8 @@ vi.mock("../lib/api", async (importOriginal) => ({
   api,
 }));
 
+import type { PlacementDto } from "../lib/api";
+import { redeployTarget, resetDeployForTests } from "../lib/deploy";
 import { members, services, status, toasts } from "../lib/stores";
 import ServiceDetail from "./ServiceDetail.svelte";
 
@@ -51,6 +53,8 @@ beforeEach(() => {
   members.set([DESK, PIXEL]);
   services.set([BLOG]);
   toasts.set([]);
+  resetDeployForTests();
+  location.hash = "#/services";
 });
 
 function open(onclose = vi.fn()) {
@@ -213,4 +217,39 @@ it("service_detail_for_a_missing_service_says_so_and_offers_purge", async () => 
   expect(screen.queryByRole("button", { name: "Save placement" })).toBeNull();
   await fireEvent.click(screen.getByRole("button", { name: "Purge data…" }));
   expect(screen.getByRole("dialog", { name: "Purge gone's data?" })).toBeInTheDocument();
+});
+
+it("redeploy_button_sends_the_services_kind_and_placement_to_deploy", async () => {
+  const placement: PlacementDto = { kind: "tags", tags: ["desktop"] };
+  const placed = { ...BLOG, placement };
+  services.set([placed]);
+  open();
+  await fireEvent.click(screen.getByRole("button", { name: "Redeploy…" }));
+
+  expect(get(redeployTarget)).toEqual({
+    name: "blog",
+    kind: "wasm",
+    placement: placed.placement,
+  });
+  expect(location.hash).toBe("#/deploy");
+});
+
+it("gone_state_offers_deploy_again_next_to_purge", async () => {
+  services.set([]);
+  render(ServiceDetail, { name: "gone", open: true, onclose: vi.fn() });
+  expect(screen.getByRole("dialog")).toHaveTextContent("gone isn't deployed");
+  expect(screen.getByRole("button", { name: "Purge data…" })).toBeInTheDocument();
+
+  await fireEvent.click(screen.getByRole("button", { name: "Deploy again" }));
+  expect(get(redeployTarget)).toEqual({ name: "gone" });
+  expect(location.hash).toBe("#/deploy");
+});
+
+it("gone_state_with_an_invalid_name_has_no_deploy_again", () => {
+  services.set([]);
+  render(ServiceDetail, { name: "BOGUS!", open: true, onclose: vi.fn() });
+  expect(screen.getByRole("dialog")).toHaveTextContent("BOGUS! isn't deployed");
+  expect(screen.queryByRole("button", { name: "Deploy again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Purge data…" })).toBeInTheDocument();
+  expect(get(redeployTarget)).toBeNull();
 });

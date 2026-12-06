@@ -237,7 +237,6 @@ impl Track {
 
 impl Drop for Track {
     fn drop(&mut self) {
-        // A stale fetch is abandoned.
         if let Some(h) = self.loading.take() {
             h.abort();
         }
@@ -302,7 +301,6 @@ async fn run(shared: Arc<Shared>, timings: DeployerTimings, mut stop: watch::Rec
                 scan = true;
             }
         }
-        // Coalesce a burst into one scan.
         loop {
             match changes.try_recv() {
                 Ok(ch) => scan |= relevant(&ch),
@@ -400,10 +398,6 @@ impl Deployer {
             };
             seen.push((name, manifest, generation));
         }
-        // Read after the store: the node turns `Rebootstrapping` before it resets its store,
-        // so `Running` here means everything above was read from a whole store. While it
-        // re-bootstraps, `_mesh` is being refilled: nothing is forgotten, un-placed or
-        // changed, only services not active yet may be added (`RebootstrapDone` rescans).
         let frozen = matches!(node.status(), NodeStatus::Rebootstrapping { .. });
         let members = node.members();
         let me = node.node_id();
@@ -455,8 +449,6 @@ impl Deployer {
             .active(name)
             .filter(|a| a.manifest.kind == m.kind)
         {
-            // Same module or root: only limits, outbound, placement, version or generation
-            // can differ, and they take effect at once.
             self.tracks.remove(name);
             if a.manifest != m || a.generation != generation {
                 self.shared.set_active(
@@ -489,7 +481,6 @@ impl Deployer {
     /// if any, keeps serving. Returns the local status.
     fn want(&mut self, name: &str, kind: &ServiceKind) -> LocalStatus {
         if self.tracks.get(name).is_some_and(|t| t.kind != *kind) {
-            // A newer manifest replaced the target: the stale fetch is abandoned.
             self.tracks.remove(name);
         }
         if !self.tracks.contains_key(name) {
@@ -534,7 +525,7 @@ impl Deployer {
             return;
         };
         if t.loading.as_ref().map(AbortHandle::id) != Some(id) {
-            return; // stale
+            return;
         }
         t.loading = None;
         match outcome {

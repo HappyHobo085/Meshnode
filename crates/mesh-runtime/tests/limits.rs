@@ -100,7 +100,6 @@ async fn serve_within(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn timeout_gives_504_and_node_survives() {
-    // One slot: the follow-up request is only served once the spinning guest has stopped.
     let rt = runtime(1);
     let spin = load(&rt, "spin", 1).await;
     let echo = load(&rt, "echo", 2).await;
@@ -140,7 +139,6 @@ fn epoch_deadline_interrupts_spin_on_one_thread() {
             .unwrap();
         let status = tokio.block_on(async {
             let rt = runtime(4);
-            // Building and compiling the fixture is not what is being timed.
             let spin = load(&rt, "spin", 1).await;
             let _ = loaded_tx.send(());
             rt.handle(&spin, get("/"), ctx(timeout_ms(200)))
@@ -150,7 +148,6 @@ fn epoch_deadline_interrupts_spin_on_one_thread() {
         let _ = tx.send(status);
     });
     loaded_rx.recv().expect("fixture failed to load");
-    // The request has a 200 ms timeout; only a guest that is never interrupted overruns this.
     let status = rx
         .recv_timeout(Duration::from_secs(30))
         .expect("spinning guest was not interrupted");
@@ -179,7 +176,6 @@ async fn spinning_guests_do_not_starve_other_tasks() {
             })
         })
         .collect();
-    // Wait (on the test thread, which is not a worker) until both workers run a guest.
     let deadline = Instant::now() + Duration::from_secs(10);
     while rt.instantiations() < before + 2 {
         assert!(Instant::now() < deadline, "spins were never instantiated");
@@ -269,7 +265,6 @@ async fn wall_timeout_during_host_call_gives_504_and_frees_slot() {
     assert_eq!(status, http::StatusCode::GATEWAY_TIMEOUT);
     assert!(took < Duration::from_secs(1), "504 took {took:?}");
 
-    // The stalled guest was stopped and gave its slot back.
     let (status, _) = serve_within(
         &rt,
         &echo,
@@ -311,7 +306,6 @@ async fn memory_cap_gives_500_with(rt: Runtime) {
     )
     .await;
     assert_eq!(status, http::StatusCode::INTERNAL_SERVER_ERROR);
-    // The guest got some memory but never more than the cap.
     let held: u32 = String::from_utf8(kv.get("mib").await.unwrap().expect("hog recorded nothing"))
         .unwrap()
         .parse()
@@ -358,7 +352,6 @@ async fn body_cap_gives_413_before_instantiation() {
         "an oversized request was instantiated"
     );
 
-    // Exactly at the cap is served.
     let (status, _) = serve_within(
         &rt,
         &echo,
@@ -414,7 +407,6 @@ async fn in_flight_cap_queues_then_times_out() {
     let echo = load(&rt, "echo", 2).await;
     let before = rt.instantiations();
 
-    // Occupy the only slot with a guest that runs until its 2 s deadline.
     let first = tokio::spawn({
         let rt = rt.clone();
         async move {
@@ -434,7 +426,6 @@ async fn in_flight_cap_queues_then_times_out() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
-    // The second request waits for the slot; the wait counts against its 300 ms.
     let (status, took) = serve_within(
         &rt,
         &echo,
@@ -454,7 +445,6 @@ async fn in_flight_cap_queues_then_times_out() {
     let (status, _) = first.await.unwrap();
     assert_eq!(status, http::StatusCode::GATEWAY_TIMEOUT);
 
-    // The slot is free again.
     let (status, _) = serve_within(
         &rt,
         &echo,
@@ -476,7 +466,6 @@ async fn queued_spin_frees_slot_within_one_timeout() {
     let echo = load(&rt, "echo", 3).await;
     let before = rt.instantiations();
 
-    // Hold the only slot for 1.2 s with a guest parked in a host call.
     let holder = tokio::spawn({
         let rt = rt.clone();
         async move {
@@ -496,7 +485,6 @@ async fn queued_spin_frees_slot_within_one_timeout() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
-    // Queue a spin with 1.5 s: it gets the slot after ~1.2 s, leaving ~0.3 s to run.
     let start = Instant::now();
     let (status, _) = serve_within(
         &rt,
@@ -509,7 +497,6 @@ async fn queued_spin_frees_slot_within_one_timeout() {
     assert_eq!(status, http::StatusCode::GATEWAY_TIMEOUT);
     assert_eq!(holder.await.unwrap().0, http::StatusCode::GATEWAY_TIMEOUT);
 
-    // The slot is free once the spin's 1.5 s are up, not 1.2 s + a fresh 1.5 s later.
     let (status, _) = serve_within(
         &rt,
         &echo,
@@ -547,7 +534,6 @@ async fn epoch_ticker_parks_when_idle() {
     let busy = rt.epoch_ticks();
     assert!(busy > idle, "no ticks while the guest ran");
 
-    // Once the aborted guest has stopped (its next yield), the ticker parks again.
     tokio::time::sleep(Duration::from_millis(200)).await;
     let after = rt.epoch_ticks();
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -583,7 +569,6 @@ async fn memory_budget_waits_then_503() {
     let counter = load(&rt, "counter", 1).await;
     let echo = load(&rt, "echo", 2).await;
 
-    // The holder keeps its 48 MiB until its 1.5 s deadline.
     let before = rt.instantiations();
     let holder = tokio::spawn({
         let (rt, counter) = (rt.clone(), counter.clone());
@@ -621,7 +606,6 @@ async fn memory_budget_waits_then_503() {
     );
     assert_eq!(holder.await.unwrap().0, http::StatusCode::GATEWAY_TIMEOUT);
 
-    // Now the holder finishes (at its 400 ms deadline) within the second's 5 s.
     let before = rt.instantiations();
     let holder = tokio::spawn({
         let rt = rt.clone();
@@ -679,7 +663,6 @@ async fn request_larger_than_budget_503() {
     );
     assert_eq!(rt.instantiations(), before);
 
-    // Exactly the whole budget is served.
     let (status, _) = serve_within(
         &rt,
         &echo,

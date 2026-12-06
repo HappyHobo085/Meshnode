@@ -44,7 +44,6 @@ pub(crate) fn durable_rename(from: &Path, to: &Path, replace: bool) -> io::Resul
     let (from, to) = (wide(from), wide(to));
     let mut attempt = 1;
     loop {
-        // SAFETY: both arguments are NUL-terminated UTF-16 strings that outlive the call.
         if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } != 0 {
             return Ok(());
         }
@@ -65,15 +64,12 @@ pub(crate) fn durable_rename(from: &Path, to: &Path, replace: bool) -> io::Resul
 /// `u64` elements keep the buffer aligned for the structure.
 pub(crate) fn current_user() -> io::Result<Vec<u64>> {
     let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: `token` is a valid out pointer; the pseudo handle needs no closing.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let mut len = 0u32;
-    // SAFETY: a size query with a null buffer; `len` is a valid out pointer.
     unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len) };
     let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
-    // SAFETY: `buf` holds at least `len` bytes, aligned for `TOKEN_USER`.
     let ok = unsafe {
         GetTokenInformation(
             token,
@@ -84,7 +80,6 @@ pub(crate) fn current_user() -> io::Result<Vec<u64>> {
         )
     };
     let err = io::Error::last_os_error();
-    // SAFETY: `token` was opened above and is closed once.
     unsafe { CloseHandle(token) };
     if ok == 0 {
         return Err(err);
@@ -97,24 +92,18 @@ pub(crate) fn current_user() -> io::Result<Vec<u64>> {
 /// owner-only).
 pub(crate) fn restrict_to_current_user(path: &Path) -> io::Result<()> {
     let user = current_user()?;
-    // SAFETY: `current_user` filled the buffer with a `TOKEN_USER`.
     let sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
-    // SAFETY: `sid` is a valid SID inside `user`.
     let sid_len = unsafe { GetLengthSid(sid) };
-    // ACL header + one ACCESS_ALLOWED_ACE (whose last u32 is the SID's start) + the SID.
     let acl_len = size_of::<ACL>() + 2 * size_of::<u32>() + 2 * size_of::<u16>() + sid_len as usize;
     let mut acl_buf = vec![0u64; acl_len.div_ceil(8)];
     let acl = acl_buf.as_mut_ptr().cast::<ACL>();
-    // SAFETY: `acl` points to `acl_len` writable bytes, aligned for `ACL`.
     if unsafe { InitializeAcl(acl, acl_len as u32, ACL_REVISION) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `acl` was initialised above with room for this ACE; `sid` is valid.
     if unsafe { AddAccessAllowedAce(acl, ACL_REVISION, FILE_ALL_ACCESS, sid) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let path = wide(path);
-    // SAFETY: `path` is NUL-terminated; `acl` is a valid ACL; no owner, group or SACL.
     let r = unsafe {
         SetNamedSecurityInfoW(
             path.as_ptr(),
@@ -142,7 +131,6 @@ pub(crate) fn grant_read_to_authenticated_users(path: &Path) -> io::Result<()> {
     let mut sid_buf = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
     let sid = sid_buf.as_mut_ptr().cast::<c_void>();
     let mut sid_len = SECURITY_MAX_SID_SIZE;
-    // SAFETY: `sid` points to `sid_len` writable bytes; no domain SID is needed.
     if unsafe {
         CreateWellKnownSid(
             WinAuthenticatedUserSid,
@@ -154,20 +142,16 @@ pub(crate) fn grant_read_to_authenticated_users(path: &Path) -> io::Result<()> {
     {
         return Err(io::Error::last_os_error());
     }
-    // ACL header + one ACCESS_ALLOWED_ACE (whose last u32 is the SID's start) + the SID.
     let acl_len = size_of::<ACL>() + 2 * size_of::<u32>() + 2 * size_of::<u16>() + sid_len as usize;
     let mut acl_buf = vec![0u64; acl_len.div_ceil(8)];
     let acl = acl_buf.as_mut_ptr().cast::<ACL>();
-    // SAFETY: `acl` points to `acl_len` writable bytes, aligned for `ACL`.
     if unsafe { InitializeAcl(acl, acl_len as u32, ACL_REVISION) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `acl` was initialised above with room for this ACE; `sid` is valid.
     if unsafe { AddAccessAllowedAce(acl, ACL_REVISION, FILE_GENERIC_READ, sid) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let path = wide(path);
-    // SAFETY: `path` is NUL-terminated; `acl` is a valid ACL; no owner, group or SACL.
     let r = unsafe {
         SetNamedSecurityInfoW(
             path.as_ptr(),
@@ -200,12 +184,10 @@ mod tests {
     /// its SID is the current user's.
     fn read_dacl(path: &Path) -> (bool, Vec<(u8, u32, bool)>) {
         let user = current_user().unwrap();
-        // SAFETY: `current_user` filled the buffer with a `TOKEN_USER`.
         let me = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
         let path = wide(path);
         let mut dacl: *mut ACL = std::ptr::null_mut();
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: valid NUL-terminated path and out pointers; `sd` is freed below.
         let r = unsafe {
             GetNamedSecurityInfoW(
                 path.as_ptr(),
@@ -221,21 +203,16 @@ mod tests {
         assert_eq!(r, ERROR_SUCCESS);
         assert!(!dacl.is_null(), "a DACL is present");
         let (mut control, mut rev) = (0u16, 0u32);
-        // SAFETY: `sd` is the descriptor returned above.
         assert_ne!(
             unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut rev) },
             0
         );
         let mut aces = Vec::new();
-        // SAFETY: `dacl` points into `sd`, which is still alive.
         let count = unsafe { (*dacl).AceCount };
         for i in 0..u32::from(count) {
             let mut ace: *mut c_void = std::ptr::null_mut();
-            // SAFETY: `i` is below the ACE count.
             assert_ne!(unsafe { GetAce(dacl, i, &mut ace) }, 0);
             let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
-            // SAFETY: every ACE starts with the header; for an access-allowed ACE the SID
-            // starts at `SidStart`.
             let (kind, mask, sid) = unsafe {
                 (
                     (*ace).Header.AceType,
@@ -243,10 +220,8 @@ mod tests {
                     std::ptr::addr_of_mut!((*ace).SidStart).cast::<c_void>(),
                 )
             };
-            // SAFETY: both SIDs are valid.
             aces.push((kind, mask, unsafe { EqualSid(sid, me) } != 0));
         }
-        // SAFETY: `sd` was allocated by `GetNamedSecurityInfoW`.
         unsafe { LocalFree(sd) };
         (control & SE_DACL_PROTECTED != 0, aces)
     }
@@ -260,7 +235,6 @@ mod tests {
         let (protected, aces) = read_dacl(&path);
         assert!(protected, "inheritance from the directory is disabled");
         assert_eq!(aces, vec![(0, FILE_ALL_ACCESS, true)]);
-        // Still readable by this user.
         assert_eq!(std::fs::read(&path).unwrap(), b"x");
     }
 

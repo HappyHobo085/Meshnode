@@ -135,7 +135,6 @@ pub(crate) fn encode_request(name: &str, req: Request<Bytes>) -> Result<Vec<u8>,
 
 /// The response a frame describes, without hop-by-hop headers.
 pub(crate) fn to_response(fr: ForwardResponse) -> Result<Response<Bytes>, ForwardError> {
-    // An informational status is no final answer to a forwarded request.
     if fr.status < 200 {
         return Err(FrameConvError::Status.into());
     }
@@ -226,7 +225,6 @@ mod tests {
                     .unwrap(),
                 413,
             ),
-            // The body fits, but not with the rest of the frame.
             (
                 get("/")
                     .body(Bytes::from(vec![0u8; HTTPFWD_MAX_FRAME - 8]))
@@ -238,7 +236,6 @@ mod tests {
             let err = encode_request("web", req).unwrap_err();
             assert_eq!(err.status().as_u16(), want, "{err}");
         }
-        // At the limits it still frames.
         let mut most = get(&format!("/{}", "a".repeat(MAX_PATH - 1)));
         for i in 0..MAX_HEADERS {
             most = most.header(format!("x-{i}"), "v");

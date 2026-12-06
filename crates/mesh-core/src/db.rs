@@ -92,8 +92,6 @@ impl StoreHandle {
     ) -> Result<T, NodeError> {
         let guard = self.1.gate.clone().read_owned().await;
         self.check_writable()?;
-        // The guard moves into the blocking call: it is released only once the write is
-        // done, even if this future is dropped meanwhile.
         self.call_raw(move |s| {
             let _guard = guard;
             f(s)
@@ -203,11 +201,6 @@ impl StoreHandle {
             .await
     }
 
-    // Node-local entries (`svc_local`, see `mesh_store::Store::local_set`). They write no
-    // op, so they do not go through the write gate: the gate keeps a removed or
-    // re-bootstrapping node from issuing own ops, and a local entry is not one. Per-node
-    // bookkeeping such as replay nonces keeps working (and keeps refusing replays) while
-    // replicated writes are refused.
 
     pub async fn local_get(&self, ns: &str, key: &str) -> Result<Option<Vec<u8>>, NodeError> {
         let (ns, key) = (ns.to_owned(), key.to_owned());
@@ -405,7 +398,6 @@ mod tests {
         clock.advance(1_000);
         assert_eq!(h.local_get("svc", "c").await.unwrap(), None);
         assert_eq!(h.local_sweep(1_700_000_001_000).await.unwrap(), 1);
-        // None of it wrote an op.
         assert_eq!(h.call(|r| r.next_seq()).await.unwrap(), 1);
     }
 }

@@ -18,7 +18,7 @@ class WakeLocks private constructor(context: Context) : FfiWakeLockSink {
   private val locks = ConcurrentHashMap<String, PowerManager.WakeLock>()
 
   /** Takes or refreshes the lock for [tag]; `ULong.MAX_VALUE` means no timeout. */
-  @SuppressLint("WakelockTimeout") // Rust asks for no timeout only under the always-on policy.
+  @SuppressLint("WakelockTimeout")
   override fun acquire(tag: String, maxMs: ULong) {
     try {
       val lock = locks.getOrPut(tag) {

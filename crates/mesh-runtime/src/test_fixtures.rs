@@ -40,7 +40,6 @@ fn build_wasm(manifest: &Path, subdir: &str) -> PathBuf {
     let out = Command::new(cargo)
         .args([
             "build",
-            // The committed lock file, never a re-resolve: a test run must not rewrite it.
             "--locked",
             "--release",
             "--target",
@@ -50,7 +49,6 @@ fn build_wasm(manifest: &Path, subdir: &str) -> PathBuf {
         .arg(manifest)
         .arg("--target-dir")
         .arg(&target)
-        // Host-only settings from the outer build must not leak into the wasm build.
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("CARGO_BUILD_RUSTFLAGS")

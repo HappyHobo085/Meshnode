@@ -101,28 +101,23 @@ async fn forward_to_placed_host() {
         LocalState::NotPlaced
     );
 
-    // B forwards to A, where the count lives.
     assert_eq!(dispatch(mesh.fwd(1), COUNTER, "/").await, (200, "1".into()));
     wait_kv(&mesh.m[0].node, COUNTER, "n", "1").await;
     assert_eq!(mesh.served(0), 1);
     assert_eq!(mesh.served(1), 0);
     assert_eq!(mesh.fwd(1).attempts(), 1);
-    // The cached connection serves the next forward.
     assert_eq!(dispatch(mesh.fwd(1), COUNTER, "/").await, (200, "2".into()));
     assert_eq!(mesh.fwd(1).connects(), 1);
 
-    // A serves locally, without forwarding.
     assert_eq!(dispatch(mesh.fwd(0), COUNTER, "/").await, (200, "3".into()));
     assert_eq!(mesh.fwd(0).attempts(), 0);
 
-    // An unknown service is not forwarded.
     assert_eq!(
         dispatch(mesh.fwd(1), "nope", "/").await,
         (404, "Service not deployed".into())
     );
     assert_eq!(mesh.fwd(1).attempts(), 2);
 
-    // Requests that cannot be framed are refused with their status, not forwarded.
     let mut headers = http::Request::get("/");
     for i in 0..129 {
         headers = headers.header(format!("x-{i}"), "v");
@@ -169,7 +164,6 @@ async fn forward_skips_unreachable_then_succeeds() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn forward_all_fail_502() {
-    // A and C are placed but answer the retryable `503 Service not yet replicated`.
     let mesh = mesh(vec![
         (Role::Host, Serve::Unattached),
         (Role::Host, Serve::Attached),
@@ -186,7 +180,6 @@ async fn forward_all_fail_502() {
     assert_eq!(mesh.served(0), 1);
     assert_eq!(mesh.served(2), 1);
 
-    // No candidate at all: no host has the tag.
     mesh.svcs(0)
         .set_placement(COUNTER, Placement::Tags(vec!["nowhere".into()]))
         .await
@@ -218,12 +211,10 @@ async fn forwarded_request_never_reforwarded() {
     wait_ready(mesh.svcs(2), COUNTER, 1).await;
     wait_manifest(&mesh, 0).await;
 
-    // A does not run the service: it answers the retryable 503 itself.
     let resp = raw_forward(&mesh, 1, 0, &fwd_req(COUNTER)).await;
     assert_eq!(resp.status, 503);
     assert_eq!(resp.body, b"Service not placed on this node");
     assert_eq!(mesh.served(0), 1);
-    // Nothing went on to C.
     assert_eq!(mesh.served(2), 0);
     assert_eq!(mesh.fwd(0).attempts(), 0);
     assert_eq!(mesh.fwd(0).connects(), 0);
@@ -421,7 +412,6 @@ async fn hop_by_hop_headers_stripped() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn forward_oversized_response_rejected() {
-    // Review Focus 2: A answers with a length prefix over the cap, C with garbage.
     let mesh = mesh(vec![
         (Role::Host, raw(Answer::Oversized)),
         (Role::Host, Serve::Attached),
@@ -437,7 +427,6 @@ async fn forward_oversized_response_rejected() {
         (502, "No host could serve counter".into())
     );
     assert_eq!(mesh.fwd(1).attempts(), 2);
-    // B is still fine, and a good host tried after a bad one serves.
     for bad in [a, c] {
         set_nodes(&mesh, vec![bad, d]).await;
         wait_active(&mesh, 3).await;
@@ -466,7 +455,6 @@ async fn set_nodes(mesh: &Mesh, ids: Vec<NodeId>) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn online_host_failing_at_stream_level_then_next_serves() {
-    // A is online and accepts the connection, then resets the request stream.
     let (bad, seen) = raw_counted(Answer::Reset);
     let mesh = mesh(vec![
         (Role::Host, bad),
@@ -488,7 +476,6 @@ async fn online_host_failing_at_stream_level_then_next_serves() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn online_host_failing_at_connect_then_next_serves() {
-    // A is online (sync runs) but serves no `httpfwd`: dialing it fails.
     let mesh = mesh(vec![
         (Role::Host, Serve::Nothing),
         (Role::Host, Serve::Attached),
@@ -510,7 +497,6 @@ async fn online_host_failing_at_connect_then_next_serves() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn forward_reports_timeout_once_a_reached_host_never_answers() {
-    // Ruling R11: A accepts the request and never answers; C serves no `httpfwd`.
     let mesh = mesh(vec![
         (Role::Host, raw(Answer::Hang)),
         (Role::Host, Serve::Attached),
@@ -543,16 +529,13 @@ async fn forward_reports_timeout_once_a_reached_host_never_answers() {
         .await
         .expect("forward timed out")
     };
-    // Every attempt timed out.
     let r = forward().await;
     assert!(matches!(r, Err(ForwardError::Timeout(_))), "{r:?}");
-    // The gateway still answers 502.
     assert_eq!(
         dispatch(mesh.fwd(1), COUNTER, "/").await,
         (502, "No host could serve counter".into())
     );
 
-    // One attempt failed to connect, one timed out: a host was reached.
     set_nodes(&mesh, vec![a, c]).await;
     remote.try_first(vec![c, a]);
     let attempts = remote.attempts();
@@ -560,7 +543,6 @@ async fn forward_reports_timeout_once_a_reached_host_never_answers() {
     assert!(matches!(r, Err(ForwardError::Timeout(_))), "{r:?}");
     assert_eq!(remote.attempts(), attempts + 2);
 
-    // Every attempt failed to connect.
     set_nodes(&mesh, vec![c]).await;
     let r = forward().await;
     assert!(matches!(r, Err(ForwardError::NoHost)), "{r:?}");
@@ -569,8 +551,6 @@ async fn forward_reports_timeout_once_a_reached_host_never_answers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hanging_connect_moves_on_after_the_connect_cap() {
-    // Ruling R15 M6: A is listed online but dialing it hangs; C serves. The attempt's
-    // limit is 10 s (the default service timeout, no slack), the connect cap 5 s.
     let mesh = mesh(vec![
         (Role::Host, Serve::Attached),
         (Role::Host, Serve::Attached),
@@ -604,7 +584,6 @@ async fn hanging_connect_moves_on_after_the_connect_cap() {
     mesh.shutdown().await;
 }
 
-// ------------------------------------------------------------ _ping, pause, activity
 
 use mesh_gateway::Activity;
 use mesh_proto::PING_SERVICE;
@@ -617,7 +596,6 @@ fn ping_name_is_not_a_valid_service_name() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ping_service_answers_204() {
-    // No services attached on node 0.
     let mesh = mesh(vec![
         (Role::Host, Serve::Unattached),
         (Role::Host, Serve::Attached),
@@ -626,7 +604,6 @@ async fn ping_service_answers_204() {
     let resp = raw_forward(&mesh, 1, 0, &fwd_req(PING_SERVICE)).await;
     assert_eq!(resp.status, 204);
     assert!(resp.body.is_empty());
-    // Also detached.
     mesh.m[1].slot.as_ref().unwrap().detach();
     let resp = raw_forward(&mesh, 0, 1, &fwd_req(PING_SERVICE)).await;
     assert_eq!(resp.status, 204);
@@ -649,7 +626,6 @@ async fn ping_gated_for_non_members() {
         .connect(mesh.m[0].node.endpoint_addr_for_test(), ALPN_HTTPFWD)
         .await
         .unwrap();
-    // The gate closes the connection; no request is ever answered.
     let closed = timeout(T, conn.closed()).await.unwrap();
     match closed {
         iroh::endpoint::ConnectionError::ApplicationClosed(c) => {
@@ -668,7 +644,6 @@ async fn paused_answers_503_then_resumes() {
         (Role::Host, Serve::Attached),
     ])
     .await;
-    // Served on node 0, so that the request after the resume is answered 200.
     deploy_counter(&mesh, Placement::Nodes(vec![mesh.id(0)])).await;
     wait_ready(mesh.svcs(0), COUNTER, 1).await;
     let slot = mesh.m[0].slot.as_ref().unwrap();
@@ -704,7 +679,6 @@ async fn raw_bytes(mesh: &Mesh, bytes: &[u8]) {
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
     send.write_all(bytes).await.unwrap();
     send.finish().unwrap();
-    // The server answers or resets; either way the stream ends.
     let _ = timeout(T, recv.read_to_end(HTTPFWD_MAX_FRAME)).await;
 }
 
@@ -731,7 +705,6 @@ async fn activity_start_end_balanced_on_success_error_and_timeout() {
         (n(Activity::Start), n(Activity::End))
     };
 
-    // Success: Start then End.
     assert_eq!(
         raw_forward(&mesh, 1, 0, &fwd_req(PING_SERVICE))
             .await
@@ -741,13 +714,11 @@ async fn activity_start_end_balanced_on_success_error_and_timeout() {
     wait_for("one balanced stream", || async { counts() == (1, 1) }).await;
     assert_eq!(events.lock().unwrap()[0], Activity::Start);
 
-    // Paused 503 is also a stream served.
     mesh.m[0].slot.as_ref().unwrap().set_paused(true);
     raw_forward(&mesh, 1, 0, &fwd_req(COUNTER)).await;
     wait_for("two balanced streams", || async { counts() == (2, 2) }).await;
     mesh.m[0].slot.as_ref().unwrap().set_paused(false);
 
-    // Error: a request that is not convertible resets the stream.
     let mut bad = fwd_req(COUNTER);
     bad.method = "BAD METHOD".into();
     {
@@ -768,11 +739,9 @@ async fn activity_start_end_balanced_on_success_error_and_timeout() {
     }
     wait_for("three balanced streams", || async { counts() == (3, 3) }).await;
 
-    // Error: a malformed request frame (oversized length prefix).
     raw_bytes(&mesh, &[0xff; 8]).await;
     wait_for("four balanced streams", || async { counts() == (4, 4) }).await;
 
-    // Reset by the peer before a request arrives (the read path).
     {
         let conn = mesh.m[1]
             .node
@@ -801,7 +770,6 @@ async fn partial_store_forwards_although_listed_as_host() {
     deploy_counter(&mesh, Placement::AllHosts).await;
     wait_ready(mesh.svcs(0), COUNTER, 1).await;
     wait_active(&mesh, 1).await;
-    // Test hook: B's store is Partial (as while an upgrade has not rebuilt it).
     mesh.m[1]
         .node
         .store()
@@ -829,7 +797,6 @@ async fn forwarder_fails_over_from_a_host_that_is_not_full() {
     wait_ready(mesh.svcs(0), COUNTER, 1).await;
     wait_active(&mesh, 1).await;
     wait_manifest(&mesh, 2).await;
-    // Test hook: B's store is Partial.
     mesh.m[1]
         .node
         .store()

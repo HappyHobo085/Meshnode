@@ -151,8 +151,6 @@ impl Quad {
                 && !self.c.members().iter().any(|m| m.id != ic && m.online)
         })
         .await;
-        // A round that completed just before the cut-off may still be recording its full
-        // sync: let that land before the clock moves.
         sleep(Duration::from_millis(500)).await;
         let (sa, sc) = (last_full_sync(&self.a).await, last_full_sync(&self.c).await);
         for day in [40, 81] {
@@ -297,7 +295,6 @@ async fn stale_host_resets_only_on_a_fresh_host_and_keeps_all_data() {
     .await;
     assert!(!saw_rebootstrap(&mut events));
 
-    // A restart while stale does not reset either (B and D still shut A out).
     let now = now_of(&clocks[0]);
     timeout(T, a.shutdown()).await.unwrap();
     let (cfg, clock_a) = test_cfg(dirs[0].path(), "a");
@@ -309,7 +306,6 @@ async fn stale_host_resets_only_on_a_fresh_host_and_keeps_all_data() {
     assert_eq!(a.status(), NodeStatus::Running);
     assert!(!saw_rebootstrap(&mut events));
 
-    // A Fresh host comes back: A re-bootstraps from it and keeps everything.
     b.heal();
     d.heal();
     wait_rebootstrap_done(&mut events).await;
@@ -415,7 +411,6 @@ async fn stale_host_and_two_new_hosts_joining_in_parallel() {
         })
         .await;
     }
-    // All three keep syncing.
     e.store().set(NS, "e-data", b"5".to_vec()).await.unwrap();
     e2.store().set(NS, "e2-data", b"6".to_vec()).await.unwrap();
     a.store().set(NS, "a-late", b"7".to_vec()).await.unwrap();
@@ -429,15 +424,11 @@ async fn stale_host_and_two_new_hosts_joining_in_parallel() {
     assert!(!saw_rebootstrap(&mut ee) && !saw_rebootstrap(&mut ee2));
     assert_eq!(a.status(), NodeStatus::Running);
 
-    // A Fresh host is back: everyone re-bootstraps from it and nothing is lost.
     b.heal();
     d.heal();
     for ev in [&mut ea, &mut ee, &mut ee2] {
         wait_rebootstrap_done(ev).await;
     }
-    // A host that re-bootstrapped is Empty until a round with a Fresh peer; a round with a
-    // still-stale peer first (the client C, or a host not yet reset) makes it inherit
-    // staleness and re-bootstrap again. That settles once every stale node has reset.
     wait_until("everyone fresh and running", T, || async {
         let mut ok = true;
         for n in [&a, &c, &e, &e2] {
@@ -462,7 +453,6 @@ async fn stale_host_and_two_new_hosts_joining_in_parallel() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rebootstrap_completes_only_after_a_full_round() {
     let t = quad().await;
-    // A writes only `_mesh` (its own ops all come back from the client); B has service data.
     t.b.store().set(NS, "b-data", b"2".to_vec()).await.unwrap();
     converged(&[&t.a, &t.b, &t.d], T).await;
     t.age_a().await;
@@ -470,7 +460,6 @@ async fn rebootstrap_completes_only_after_a_full_round() {
     let (ia, ib) = (a.node_id(), b.node_id());
     let mut events = a.subscribe();
 
-    // B (fresh) triggers the re-bootstrap, then vanishes before the reset.
     a.hold_rebootstrap_before_reset(true);
     b.heal();
     b.partition(&[c.node_id()]);
@@ -487,12 +476,10 @@ async fn rebootstrap_completes_only_after_a_full_round() {
         panic!("not re-bootstrapping");
     };
     a.hold_rebootstrap_before_reset(false);
-    // The client gives A's own (`_mesh`) ops back...
     wait_until("A's own ops back from C", T, || async {
         vv_of(&a).await.get(&ia) >= s && a.members().iter().any(|m| m.id == ia)
     })
     .await;
-    // ...but without a pull from a Full peer A stays re-bootstrapping.
     for _ in 0..10 {
         a.sync_now();
         sleep(Duration::from_millis(100)).await;
@@ -539,7 +526,6 @@ async fn live_mesh_write_after_svc_writes_reaches_client_at_once() {
         vv_of(&c).await.get(&ia) >= vv_of(&a).await.get(&ia)
     })
     .await;
-    // Rounds from the join (first sync, the end of the provisional phase) settle first.
     let count = || {
         (
             a.handle().rounds_with_for_test(c.node_id()),
@@ -575,7 +561,6 @@ async fn live_mesh_write_after_svc_writes_reaches_client_at_once() {
         )
         .await;
     }
-    // Nothing waits in C's pending: its vector has every op of A.
     assert_eq!(vv_of(&c).await.get(&ia), vv_of(&a).await.get(&ia));
     assert_eq!(
         rounds,
@@ -613,7 +598,6 @@ async fn stale_client_and_stale_host_keep_syncing() {
     full_sync_since(&a, day0).await;
     full_sync_since(&c, day0).await;
     let (ia, ib, ic) = (a.node_id(), b.node_id(), c.node_id());
-    // Apart while the clock jumps (no round may straddle it), B gone for good.
     a.partition(&[ib, ic]);
     c.partition(&[ib, ia]);
     b.partition(&[ia, ic]);
@@ -622,8 +606,6 @@ async fn stale_client_and_stale_host_keep_syncing() {
             && !c.members().iter().any(|m| m.id == ia && m.online)
     })
     .await;
-    // A round that completed just before the cut-off may still be recording its full
-    // sync: let that land before the clock moves (as in `age_a`).
     sleep(Duration::from_millis(500)).await;
     for clock in [&ca, &cc] {
         clock.set(day0 + 81 * DAY);
@@ -634,7 +616,6 @@ async fn stale_client_and_stale_host_keep_syncing() {
     c.heal();
     a.partition(&[ib]);
     c.partition(&[ib]);
-    // Rounds between them: neither refreshes the other.
     more_rounds(&a, ic, 1).await;
     assert!(is_stale(&a).await && is_stale(&c).await);
     let (mut ea, mut ec) = (a.subscribe(), c.subscribe());
@@ -676,21 +657,18 @@ async fn stale_host_not_refreshed_by_client_fresh_via_other_host() {
     let (ia, ic) = (a.node_id(), c.node_id());
     let mut ea = a.subscribe();
 
-    // C reaches the Fresh hosts (they keep shutting A out) and turns Fresh through them.
     b.heal();
     b.partition(&[ia]);
     d.heal();
     d.partition(&[ia]);
     c.heal();
     wait_until("C fresh through B", T, || async { !is_stale(&c).await }).await;
-    // A keeps syncing with that Fresh client, and stays stale.
     more_rounds(&a, ic, 3).await;
     assert!(is_stale(&a).await, "a client cannot rescue a stale host");
     assert!(!saw_rebootstrap(&mut ea));
     assert_eq!(val(&a, "b-data").await, Some(b"2".to_vec()));
     a.store().set(NS, "a-late", b"3".to_vec()).await.unwrap();
 
-    // A meets B: it resets from it and ends with all the data.
     b.heal();
     d.heal();
     wait_rebootstrap_done(&mut ea).await;
@@ -723,17 +701,13 @@ async fn stale_host_and_new_host_that_meets_fresh_client_first() {
     let (ia, ic) = (a.node_id(), c.node_id());
     let mut ea = a.subscribe();
 
-    // C turns Fresh through B (B and D keep shutting A out).
     b.heal();
     b.partition(&[ia]);
     d.heal();
     d.partition(&[ia]);
     c.heal();
-    // C stays away from stale A from now on: ops it took from A would taint it (C1e) and
-    // make it re-bootstrap again while E is being invited.
     c.partition(&[ia]);
     let mut ec = c.subscribe();
-    // C re-bootstraps from B and comes back Fresh (a reset store is Empty meanwhile).
     wait_until("C fresh through B", T, || async {
         c.status() == NodeStatus::Running
             && last_full_sync(&c).await.is_some()
@@ -741,14 +715,11 @@ async fn stale_host_and_new_host_that_meets_fresh_client_first() {
     })
     .await;
 
-    // E, invited by the client, first meets only C.
     let de = tempfile::tempdir().unwrap();
     let ie = id_of(&de);
     a.partition(&[ie]);
     b.partition(&[ia, ie]);
     d.partition(&[ia, ie]);
-    // Retried: a client's status and snapshot may lag a moment behind; a lasting failure
-    // dumps C's state.
     let deadline = tokio::time::Instant::now() + T;
     let ticket = loop {
         match c.invite(Role::Host, TTL).await {
@@ -780,8 +751,6 @@ async fn stale_host_and_new_host_that_meets_fresh_client_first() {
         "a client round leaves E Empty"
     );
 
-    // E meets stale A: A does not reset from it; E takes A's data and its staleness. C
-    // (whose invite is done) meets A again, so A learns E's member record.
     c.heal();
     a.heal();
     a.partition(&[b.node_id(), d.node_id()]);
@@ -812,7 +781,6 @@ async fn partial_rebootstrap_stays_partial() {
     } = t;
     let ia = a.node_id();
     let mut ec = c.subscribe();
-    // C reaches the Fresh hosts (they keep shutting A out): it resets and rebuilds.
     b.heal();
     b.partition(&[ia]);
     d.heal();
@@ -839,7 +807,6 @@ async fn partial_rebootstrap_stays_partial() {
     }
 }
 
-// ---------------------------------------------------------------- declare fresh (R6)
 
 /// Ops of `key` in `NS` this node holds (any origin).
 async fn ops_of(n: &Node) -> usize {
@@ -871,7 +838,6 @@ async fn declare_fresh_clears_staleness_and_gc_runs() {
         a.invite(Role::Host, TTL).await.unwrap(),
     )
     .await;
-    // A's own ops reached B (a full round): they are below `synced_self_seq`.
     let own = vv_of(&a).await.get(&a.node_id());
     wait_until("A's ops synced", T, || async {
         a.store()
@@ -885,7 +851,6 @@ async fn declare_fresh_clears_staleness_and_gc_runs() {
     let synced_seq = a.store().call(|s| s.synced_self_seq()).await.unwrap();
     assert_eq!(ops_of(&a).await, 2);
 
-    // 91 days alone: stale, and the tombstone is past its TTL, but GC skips a stale store.
     ca.set(day0 + 91 * DAY);
     assert!(is_stale(&a).await);
     sleep(Duration::from_millis(400)).await;
@@ -909,8 +874,6 @@ async fn declare_fresh_refused_while_rebootstrapping() {
     let t = quad().await;
     t.age_a().await;
     let Quad { a, b, c, d, .. } = t;
-    // A stays away from its stale client: ops taken from C would taint A again after its
-    // rebuild (C1e), and the final `declare_fresh` would meet the next re-bootstrap.
     a.partition(&[c.node_id()]);
     c.partition(&[a.node_id()]);
     let mut ea = a.subscribe();
@@ -981,7 +944,6 @@ async fn client_listed_as_host_waits_for_a_fresh_host() {
     full_sync_since(&a, day0).await;
     full_sync_since(&c, day0).await;
     let (ia, ic) = (a.node_id(), c.node_id());
-    // Apart while the clock jumps (a round between them would refresh both).
     a.partition(&[ic]);
     c.partition(&[ia]);
     wait_until("A and C apart", T, || async {
@@ -997,7 +959,6 @@ async fn client_listed_as_host_waits_for_a_fresh_host() {
     a.heal();
     c.heal();
 
-    // Re-invited as a host while A, the only host, is stale.
     let mut ec = c.subscribe();
     a.store()
         .set_add(
@@ -1025,11 +986,9 @@ async fn client_listed_as_host_waits_for_a_fresh_host() {
         sees_name(&a, ic, "c-waiting").await
     })
     .await;
-    // Let the rounds that carried C's (stale) ops complete before A is declared fresh.
     more_rounds(&a, ic, 2).await;
     assert!(!saw_rebootstrap(&mut ec));
 
-    // A Fresh Full host appears: C upgrades from it.
     a.declare_fresh().await.unwrap();
     wait_rebootstrap_done(&mut ec).await;
     wait_until("C a full replica", T, || async {

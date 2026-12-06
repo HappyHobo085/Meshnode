@@ -74,10 +74,8 @@ fn retract(
     let mut report = RemovalReport::default();
     let now = keys::u64_value(now_ms);
 
-    // 1. Mark every op above the cutoff invalid; compaction ages it from now (R9).
     if let Some(lo) = cutoff.checked_add(1) {
         let (lo, hi) = op_range(origin, lo, u64::MAX);
-        // Keys first, then rows one at a time (values can be up to 1 MiB each).
         let ks: Vec<Vec<u8>> = {
             let ops = tx.open_table(OPS)?;
             ops.range::<&[u8]>(lo.as_slice()..=hi.as_slice())?
@@ -103,7 +101,6 @@ fn retract(
         report.retracted_ops = marked;
     }
 
-    // 2–3. The origin's `reg` and `set` rows above the cutoff (keyed by their table key).
     let mut reg_fix: BTreeMap<Vec<u8>, RegFix> = BTreeMap::new();
     {
         let reg = tx.open_table(REG)?;
@@ -137,12 +134,10 @@ fn retract(
             }
             let row: SetRow = tables::decode("set", v.value())?;
             if row.seq > cutoff {
-                // `group` is `ns ‖ 0 ‖ set ‖ 0`.
                 let name = sk
                     .group
                     .get(sk.ns.len() + 1..sk.group.len() - 1)
                     .ok_or_else(|| StoreError::corrupt("set", "malformed key"))?;
-                // Removal records are never retracted.
                 let (ens, eset) = CUTOFF_EXEMPT_SET;
                 if sk.ns == ens.as_bytes() && name == eset.as_bytes() {
                     continue;
@@ -159,8 +154,6 @@ fn retract(
         }
     }
 
-    // The origin's best remaining valid op per affected key / member, and whether any
-    // of its seqs in `1..=min(cutoff, vv)` is missing from `ops` (compacted or GC'd).
     let bound = cutoff.min(vv_get(tx, origin)?);
     let mut present: u64 = 0;
     if cutoff >= 1 {
@@ -203,7 +196,6 @@ fn retract(
                     let Some(fix) = set_fix.get_mut(&keys::set_key(ns, set, member, origin)) else {
                         continue;
                     };
-                    // Ascending seq order: the first one found is the earliest add.
                     if fix.keep.is_none() {
                         fix.keep = Some(SetRow {
                             hlc: b.hlc,
@@ -224,7 +216,6 @@ fn retract(
             match fix.best {
                 Some((seq, row)) => {
                     reg.insert(k.as_slice(), tables::encode("reg", &row)?.as_slice())?;
-                    // The new winner must not be compacted away.
                     sup.remove(keys::op_key(origin, seq).as_slice())?;
                     report.restored_keys += 1;
                 }
@@ -288,14 +279,12 @@ fn revalidate(
         return Ok((report, Vec::new()));
     };
     let (lo, hi) = op_range(origin, lo, new);
-    // Keys only: rows are loaded one at a time (values can be up to 1 MiB each).
     let ks: Vec<Vec<u8>> = {
         let ops = tx.open_table(OPS)?;
         ops.range::<&[u8]>(lo.as_slice()..=hi.as_slice())?
             .map(|item| item.map(|(k, _)| k.value().to_vec()))
             .collect::<Result<_, _>>()?
     };
-    // `(ns, is_set, name)` of every changed key or set, deduplicated.
     let mut changed: BTreeSet<(String, bool, String)> = BTreeSet::new();
     for k in ks {
         let row = {
@@ -312,7 +301,6 @@ fn revalidate(
             tx.open_table(SUPERSEDED)?.remove(k.as_slice())?;
             row
         };
-        // A losing op goes back into `superseded` inside `merge_op`.
         if merge::merge_op(tx, &row.op, now_ms)? {
             changed.insert(match &row.op.body.payload {
                 Payload::Set { ns, key, .. } => (ns.clone(), false, key.clone()),
@@ -374,7 +362,6 @@ impl<W: WallClock> Store<W> {
             Some(old) => revalidate(&tx, &origin, old, cutoff_seq, now_ms)?,
         };
         tx.commit()?;
-        // Published under the clock lock, like `apply`, so events stay in commit order.
         self.publish(changes);
         drop(clock);
         Ok(report)

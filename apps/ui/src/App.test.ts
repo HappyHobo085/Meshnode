@@ -108,7 +108,6 @@ it("app_shows_the_second_node_notice_once", async () => {
   expect(screen.getByText(/A second, separate node is running as you/)).toBeInTheDocument();
   app.unmount();
 
-  // A new session (the flag is reset), but storage remembers it was shown.
   resetOtherNodeNoticeForTests();
   app = render(App);
   await settle();
@@ -125,7 +124,6 @@ it("app_removed_device_home_explains_and_offers_reset", async () => {
   );
   expect(screen.getByText(/can never rejoin with the same identity/)).toBeInTheDocument();
 
-  // Reset from here: type the name, then First run takes over.
   api.resetIdentity.mockImplementation(async () => {
     api.status.mockResolvedValue(running({ state: "uninitialised", name: null }));
     return running({ state: "uninitialised", name: null });

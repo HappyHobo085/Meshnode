@@ -34,7 +34,6 @@ pub fn endpoint_id_of(id: &NodeId) -> Result<EndpointId, NodeError> {
 }
 
 pub fn addr_to_bytes(addr: &EndpointAddr) -> NodeAddrBytes {
-    // Serializing an address into a Vec cannot fail; an empty value decodes to an error anyway.
     NodeAddrBytes(postcard::to_allocvec(addr).unwrap_or_default())
 }
 

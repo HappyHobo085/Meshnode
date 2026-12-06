@@ -1,9 +1,3 @@
-// The one door to Tauri. Every other module talks to the backend through `api`, so tests
-// mock this file and nothing else imports `@tauri-apps/*` (an ESLint rule enforces it).
-//
-// Argument names: the Rust commands take snake_case parameters, but Tauri 2 expects the
-// keys of `invoke`'s argument object in camelCase (`ttl_s` -> `ttlS`, `id_hex` -> `idHex`,
-// `stream_id` -> `streamId`, `on_event` -> `onEvent`). The command names stay snake_case.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   Format,

@@ -106,7 +106,6 @@ pub(crate) async fn fetch(
     };
     let talk = async {
         let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
-        // An empty, finished stream: the acceptor sees it and answers.
         send.finish().map_err(|e| e.to_string())?;
         let body = recv
             .read_to_end(VERSION_MAX_BYTES)
@@ -141,8 +140,6 @@ impl VersionHandler {
             .await
             .map_err(|e| e.to_string())?;
         send.finish().map_err(|e| e.to_string())?;
-        // The dialer closes once it has read the reply; dropping the connection earlier
-        // could lose it.
         conn.closed().await;
         Ok(())
     }

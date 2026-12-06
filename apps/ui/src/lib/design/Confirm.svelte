@@ -31,7 +31,6 @@
   let error: UiError | null = $state(null);
   const matches = $derived(typed === typeToConfirm);
 
-  // Closing forgets what was typed, so reopening starts disabled again.
   $effect(() => {
     if (!open) {
       typed = "";

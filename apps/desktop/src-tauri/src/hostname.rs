@@ -35,7 +35,6 @@ fn raw_hostname() -> Option<String> {
 
 #[cfg(not(windows))]
 fn raw_hostname() -> Option<String> {
-    // GUI sessions often lack $HOSTNAME, so also ask the kernel's file and `hostname`.
     std::env::var("HOSTNAME")
         .ok()
         .filter(|s| !s.trim().is_empty())

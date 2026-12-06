@@ -48,8 +48,6 @@ impl ClientError {
     pub(crate) fn node(e: NodeError) -> ClientError {
         match e {
             NodeError::Removed => ClientError::Removed,
-            // Another node (a dropped client still tearing down, a host daemon) holds the
-            // store file.
             NodeError::Store(StoreError::Io(m)) if m == "database already open" => {
                 ClientError::AlreadyOpen
             }

@@ -149,7 +149,6 @@ impl Sweep {
             if s.last_tick.elapsed() > self.dead_after() {
                 return Err(self.dead());
             }
-            // Wake to re-check the loop's age even if no tick arrives.
             let _ = timeout(self.dead_after(), rx.changed()).await;
         }
     }
@@ -163,11 +162,8 @@ impl Sweep {
         let mut rx = self.state.subscribe();
         let before = self.state.borrow().swept_at;
         self.state.send_modify(|s| s.phase = 1);
-        // Disarms on every exit: an error, or this future dropped mid-sweep (the lock is
-        // still held while it runs). After a sweep the phase is 0 already.
         let _disarm = Disarm(self);
         let at = self.wait(&mut rx, |s| s.swept_at > before).await?.swept_at;
-        // The run that swept ends before the next one calls back.
         self.wait(&mut rx, |s| s.ticks > at).await?;
         Ok(())
     }
@@ -226,8 +222,6 @@ impl Blobs {
     ) -> Result<Blobs, NodeError> {
         let root = data_dir.join(DIR);
         let mut opts = Options::new(&root);
-        // spec §8: iroh-blobs never collects on its own. Its loop only wakes to let
-        // `remove` run a sweep (see `Sweep`); every other run aborts.
         let sweep = Arc::new(Sweep::new(gc_tick));
         let cb = sweep.clone();
         opts.gc = Some(GcConfig {
@@ -419,7 +413,6 @@ impl Blobs {
             BlobStatus::Complete { size } if size <= MAX_COLLECTION_ROOT => {}
             _ => return Ok(None),
         }
-        // `Collection::load` also reads the names blob (the first link): cap it too.
         let root = self.api().blobs().get_bytes(hash).await.map_err(err)?;
         let Some(meta) = HashSeq::try_from(root).ok().and_then(|s| s.get(0)) else {
             return Ok(None);
@@ -437,7 +430,6 @@ impl Blobs {
     /// A no-op if it is already here. A call has no deadline of its own; wrap it in a
     /// timeout. For a collection use [`Blobs::fetch_collection`].
     pub async fn fetch(&self, hash: Hash) -> Result<(), NodeError> {
-        // Held until the pin exists, so an armed sweep cannot take the data meanwhile.
         let _tt = self.temp_tag(HashAndFormat::raw(hash)).await?;
         if self.root_complete(hash).await? {
             if self.pinned_format(hash).await?.is_none() {
@@ -583,7 +575,6 @@ mod tests {
         {
             let run = sweep.run_sweep();
             tokio::pin!(run);
-            // Polled once: armed, then waiting for a GC tick that never comes.
             assert!(
                 timeout(Duration::from_millis(50), &mut run).await.is_err(),
                 "no sweep can finish without a tick"
@@ -591,7 +582,6 @@ mod tests {
             assert_eq!(sweep.state.borrow().phase, 1);
         }
         assert_eq!(sweep.state.borrow().phase, 0, "dropped mid-sweep: disarmed");
-        // The next GC run aborts instead of sweeping.
         assert!(matches!(sweep.on_run(), ProtectOutcome::Abort));
     }
 }

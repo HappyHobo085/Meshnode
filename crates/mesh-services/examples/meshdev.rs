@@ -75,7 +75,6 @@ async fn run() -> Result<(), String> {
     if mode == "join" && !node.wait_first_sync(FIRST_SYNC_WAIT).await {
         println!("first sync not complete after {FIRST_SYNC_WAIT:?}; continuing");
     }
-    // The default config caches compiled components under `<data>/services/cache`.
     let services = match Services::start(&node, ServicesConfig::default()).await {
         Ok(s) => s,
         Err(e) => {

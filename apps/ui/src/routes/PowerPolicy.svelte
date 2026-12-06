@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { api, toUiError, type PowerPolicy, type UiError } from "../lib/api";
 
-  // The three policies (ruling R6) and their battery trade-off, from mesh-host `power.rs`.
   const POLICIES: { value: PowerPolicy; title: string; text: string; cost: string }[] = [
     {
       value: "balanced",

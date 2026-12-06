@@ -48,7 +48,6 @@ impl Listener {
         let parent = path.parent().unwrap_or(Path::new("."));
         let seq = BIND_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = parent.join(format!(".adm-{}-{seq}", std::process::id()));
-        // A leftover from a crashed run of this pid.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let tmp = dir.join("s");
@@ -94,7 +93,6 @@ impl Drop for Listener {
 /// blocking: a Unix-socket connect either completes, is refused (nobody listens: a stale
 /// file), or would block only because a live listener's backlog is full.
 fn probe_live(path: &Path) -> io::Result<bool> {
-    // SAFETY: sockaddr_un is plain old data; all zeroes is a valid value.
     let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     let bytes = path.as_os_str().as_bytes();
     if bytes.len() >= addr.sun_path.len() {
@@ -107,22 +105,17 @@ fn probe_live(path: &Path) -> io::Result<bool> {
     for (d, s) in addr.sun_path.iter_mut().zip(bytes) {
         *d = *s as libc::c_char;
     }
-    // SAFETY: plain socket creation.
     let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `fd` was just created and is owned only here.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    // SAFETY: fcntl on a valid descriptor.
     let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
-    // SAFETY: as above.
     if flags < 0
         || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
     {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `addr` is a valid sockaddr_un of the given size.
     let r = unsafe {
         libc::connect(
             fd.as_raw_fd(),
@@ -160,10 +153,8 @@ fn group_id(name: &str) -> Result<u32, AdminError> {
         .map_err(|_| AdminError::InvalidAccess(format!("group name {name:?} contains NUL")))?;
     let mut buf = vec![0u8; 1024];
     loop {
-        // SAFETY: `group` is plain old data that getgrnam_r fills in.
         let mut group: libc::group = unsafe { std::mem::zeroed() };
         let mut found: *mut libc::group = std::ptr::null_mut();
-        // SAFETY: every pointer is valid for the call and `buf.len()` is its real size.
         let r = unsafe {
             libc::getgrnam_r(
                 c.as_ptr(),

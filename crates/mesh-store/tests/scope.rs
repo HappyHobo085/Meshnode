@@ -35,7 +35,6 @@ fn scoped_full_equals_diff_since() {
     }
     a.__test_drop_op(node(1), 3).unwrap();
     a.__test_drop_op(node(1), 6).unwrap();
-    // Full sends every op whatever its namespace; only compacted seqs are covered.
     let full = a
         .diff_since_scoped(&VersionVector::default(), 100, &Scope::Full)
         .unwrap();
@@ -81,12 +80,12 @@ fn out_of_scope_run_becomes_one_covered() {
 fn out_of_scope_run_merges_with_compacted_gap() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
-    a.set("_mesh", "a", b"1").unwrap(); // 1
-    a.set("svc", "b", b"2").unwrap(); // 2
-    a.set("_mesh", "c", b"3").unwrap(); // 3 (compacted)
-    a.set("svc", "d", b"4").unwrap(); // 4
-    a.set("_mesh", "e", b"5").unwrap(); // 5 (compacted)
-    a.set("_mesh", "f", b"6").unwrap(); // 6
+    a.set("_mesh", "a", b"1").unwrap();
+    a.set("svc", "b", b"2").unwrap();
+    a.set("_mesh", "c", b"3").unwrap();
+    a.set("svc", "d", b"4").unwrap();
+    a.set("_mesh", "e", b"5").unwrap();
+    a.set("_mesh", "f", b"6").unwrap();
     a.__test_drop_op(node(1), 3).unwrap();
     a.__test_drop_op(node(1), 5).unwrap();
     let items = a
@@ -94,11 +93,10 @@ fn out_of_scope_run_merges_with_compacted_gap() {
         .unwrap();
     assert_eq!(shape(&items), vec![(1, 0), (0, 5), (6, 0)]);
 
-    // A compacted gap before an out-of-scope run merges too.
     let b = store(dir.path(), 2, &clock);
-    b.set("_mesh", "a", b"1").unwrap(); // 1 (compacted)
-    b.set("svc", "b", b"2").unwrap(); // 2
-    b.set("_mesh", "c", b"3").unwrap(); // 3
+    b.set("_mesh", "a", b"1").unwrap();
+    b.set("svc", "b", b"2").unwrap();
+    b.set("_mesh", "c", b"3").unwrap();
     b.__test_drop_op(node(2), 1).unwrap();
     let items = b
         .diff_since_scoped(&VersionVector::default(), 100, &Scope::client())
@@ -110,10 +108,10 @@ fn out_of_scope_run_merges_with_compacted_gap() {
 fn trailing_out_of_scope_covered_upto_vv() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
-    a.set("_mesh", "a", b"1").unwrap(); // 1
-    a.set("svc", "b", b"2").unwrap(); // 2
-    a.set("svc", "c", b"3").unwrap(); // 3
-    a.set("svc", "d", b"4").unwrap(); // 4 (compacted)
+    a.set("_mesh", "a", b"1").unwrap();
+    a.set("svc", "b", b"2").unwrap();
+    a.set("svc", "c", b"3").unwrap();
+    a.set("svc", "d", b"4").unwrap();
     a.__test_drop_op(node(1), 4).unwrap();
     let items = a
         .diff_since_scoped(&VersionVector::default(), 100, &Scope::client())
@@ -121,7 +119,6 @@ fn trailing_out_of_scope_covered_upto_vv() {
     assert_eq!(shape(&items), vec![(1, 0), (0, 4)]);
     assert_eq!(a.version_vector().unwrap().get(&node(1)), 4);
 
-    // Only out-of-scope ops past what the peer holds: one marker.
     let mut theirs = VersionVector::default();
     theirs.set(node(1), 1);
     let items = a.diff_since_scoped(&theirs, 100, &Scope::client()).unwrap();
@@ -132,17 +129,16 @@ fn trailing_out_of_scope_covered_upto_vv() {
 fn scoped_respects_limit() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
-    a.set("_mesh", "a", b"1").unwrap(); // 1
-    a.set("svc", "b", b"2").unwrap(); // 2
-    a.set("_mesh", "c", b"3").unwrap(); // 3
-    a.set("svc", "d", b"4").unwrap(); // 4
+    a.set("_mesh", "a", b"1").unwrap();
+    a.set("svc", "b", b"2").unwrap();
+    a.set("_mesh", "c", b"3").unwrap();
+    a.set("svc", "d", b"4").unwrap();
     let b = store(dir.path(), 2, &clock);
     b.set("svc", "x", b"1").unwrap();
     b.set("_mesh", "y", b"2").unwrap();
     let full = a
         .diff_since_scoped(&VersionVector::default(), 100, &Scope::client())
         .unwrap();
-    // `a` only knows its own origin here.
     assert_eq!(shape(&full), vec![(1, 0), (0, 2), (3, 0), (0, 4)]);
     for limit in 0..=5 {
         let items = a
@@ -152,7 +148,6 @@ fn scoped_respects_limit() {
         assert_eq!(items[..], full[..items.len()], "limit {limit}");
     }
 
-    // Across origins: items from the second origin count toward the same limit.
     for item in b
         .diff_since_scoped(&VersionVector::default(), 100, &Scope::Full)
         .unwrap()
@@ -188,7 +183,6 @@ fn scope_defaults_to_full_and_is_settable() {
 fn partial_store_refuses_out_of_scope_write() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
-    // A live key to purge, written while Full.
     a.set("svc", "live", b"v").unwrap();
     a.set_scope(Scope::client());
     let seq = a.next_seq().unwrap();
@@ -206,13 +200,11 @@ fn partial_store_refuses_out_of_scope_write() {
     is_oos(a.set_add("svc", "s", b"m").map(|_| ()));
     is_oos(a.purge_namespace("svc").map(|_| ()));
 
-    // Nothing was written: no seq consumed, the live key survives.
     assert_eq!(a.next_seq().unwrap(), seq);
     assert_eq!(a.version_vector().unwrap(), vv);
     assert_eq!(a.get("svc", "live").unwrap(), Some(b"v".to_vec()));
     assert!(!a.set_contains("svc", "s", b"m").unwrap());
 
-    // Node-local entries are not replicated, so the scope does not apply to them.
     a.local_set("svc", "nonce", b"n", 0).unwrap().unwrap();
     assert_eq!(a.local_get("svc", "nonce").unwrap(), Some(b"n".to_vec()));
     a.local_delete("svc", "nonce").unwrap();
@@ -301,7 +293,6 @@ fn reach(items: &[SyncItem], origin: mesh_proto::NodeId) -> (Vec<u64>, u64) {
 fn scoped_pages_to_completion() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
-    // Mixed runs: short and long filtered runs, compacted seqs inside both.
     let mut mesh_seqs = Vec::new();
     for i in 1..=60u64 {
         let ns = if i % 7 == 0 || (20..35).contains(&i) || i == 60 {
@@ -323,7 +314,6 @@ fn scoped_pages_to_completion() {
         b.set("svc", &format!("x{i}"), b"v").unwrap();
     }
     b.set("_mesh", "last", b"v").unwrap();
-    // `a` learns `b`'s ops so it serves two origins.
     for item in b
         .diff_since_scoped(&VersionVector::default(), 1000, &Scope::Full)
         .unwrap()
@@ -337,7 +327,6 @@ fn scoped_pages_to_completion() {
         .unwrap();
     for limit in [1, 2, 3, 5, 8, 100] {
         let (all, _) = page_through(&a, limit, &Scope::client());
-        // Every in-scope op exactly once, in order, and each origin reached in full.
         assert_eq!(
             reach(&all, node(1)),
             (mesh_seqs.clone(), 60),
@@ -352,7 +341,6 @@ fn scoped_pages_to_completion() {
         };
         assert_eq!(ops(&all), ops(&unpaged), "limit {limit}");
     }
-    // Full pages through to the same thing as one big Full diff.
     let full = a
         .diff_since_scoped(&VersionVector::default(), 10_000, &Scope::Full)
         .unwrap();
@@ -363,28 +351,23 @@ fn scoped_pages_to_completion() {
 fn scoped_scan_budget_bounds_a_call() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
-    // 1 in scope, then 100 filtered, then 1 in scope.
     a.set("_mesh", "first", b"v").unwrap();
     for i in 0..100 {
         a.set("svc", &format!("k{i}"), b"v").unwrap();
     }
     a.set("_mesh", "last", b"v").unwrap();
-    // limit 2 => at most 8 rows walked: the op at 1, then 7 filtered rows (2..=8).
     let page = a
         .diff_since_scoped(&VersionVector::default(), 2, &Scope::client())
         .unwrap();
     assert_eq!(shape(&page), vec![(1, 0), (0, 8)]);
-    // The next page resumes after the marker.
     let mut theirs = VersionVector::default();
     theirs.set(node(1), 8);
     let page = a.diff_since_scoped(&theirs, 2, &Scope::client()).unwrap();
     assert_eq!(shape(&page), vec![(0, 16)]);
-    // A big limit is not cut short.
     let page = a
         .diff_since_scoped(&VersionVector::default(), 100, &Scope::client())
         .unwrap();
     assert_eq!(shape(&page), vec![(1, 0), (0, 101), (102, 0)]);
-    // Paging through with a small limit still gets everything.
     let (all, pages) = page_through(&a, 2, &Scope::client());
     assert_eq!(reach(&all, node(1)), (vec![1, 102], 102));
     assert!(pages >= 100 / 8, "{pages} pages");

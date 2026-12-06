@@ -168,7 +168,6 @@ pub(crate) fn io_err(what: impl Into<String>) -> impl FnOnce(io::Error) -> Servi
 pub fn is_elevated() -> bool {
     #[cfg(unix)]
     {
-        // SAFETY: geteuid has no preconditions and cannot fail.
         unsafe { libc::geteuid() == 0 }
     }
     #[cfg(windows)]
@@ -248,7 +247,6 @@ pub fn install(data: &Path, admin_user: Option<&str>) -> Result<(), ServiceError
             "--admin-user is only supported on Windows".into(),
         ));
     }
-    // The service is started elsewhere; a relative directory would mean nothing there.
     let data =
         std::path::absolute(data).map_err(io_err(format!("resolving {}", data.display())))?;
     platform::install(&data, admin_user)
@@ -336,7 +334,6 @@ pub fn uninstall(
     };
     platform::uninstall()?;
     if let Some(dir) = &purge {
-        // Does not follow a link at `dir`; removes the link itself.
         match std::fs::remove_dir_all(dir) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 return Err(io_err(format!("removing {}", dir.display()))(e));
@@ -534,9 +531,7 @@ mod tests {
         let base = std::env::temp_dir();
         let installed_dir = base.join("meshnode-installed");
         let installed = Installed::DataDir(installed_dir.clone());
-        // No --data: the installed directory.
         assert_eq!(purge_target(&installed, None).unwrap(), installed_dir);
-        // The same directory given explicitly (another spelling of it).
         let spelled = PathBuf::from(format!(
             "{}{}",
             installed_dir.display(),
@@ -546,12 +541,10 @@ mod tests {
             purge_target(&installed, Some(&spelled)).unwrap(),
             installed_dir
         );
-        // A different directory: refused.
         let other = base.join("somewhere-else");
         let err = purge_target(&installed, Some(&other)).unwrap_err();
         assert!(matches!(err, ServiceError::Failed(_)), "{err:?}");
         assert!(err.to_string().contains("nothing was changed"), "{err}");
-        // Nothing installed, or an unreadable registration: refused.
         assert!(matches!(
             purge_target(&Installed::No, None),
             Err(ServiceError::NotInstalled)

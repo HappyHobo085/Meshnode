@@ -44,10 +44,8 @@
   let platform: Platform | null = $state(null);
   const self = $derived($members.find((m) => m.isSelf) ?? null);
   const uninitialised = $derived($status?.state === "uninitialised");
-  // Before this device belongs to a mesh, Join is part of the full-window first-run flow.
   const bare = $derived(BARE.includes($route.name) || (uninitialised && $route.name === "join"));
 
-  // A device without a mesh can only create or join one; once it has one, first run is over.
   $effect(() => {
     const name = $route.name;
     if (uninitialised && name !== "first-run" && name !== "join") {
@@ -57,8 +55,6 @@
     }
   });
 
-  // No daemon (desktop) and a stopped node (Android) each have their own screen with the
-  // way out; those screens return Home once a poll succeeds.
   $effect(() => {
     const name = $route.name;
     const kind = $banner?.kind;
@@ -146,7 +142,6 @@
     {/if}
     <main id="content" tabindex="-1">
       {#if $route.name === "home" && $status?.state === "removed"}
-        <!-- A removed device has no mesh to show: Home explains and offers the reset. -->
         <Removed />
       {:else if $route.name === "home"}
         <Home />
@@ -157,7 +152,6 @@
       {:else if $route.name === "first-run"}
         <FirstRun />
       {:else if $route.name === "services" || $route.name === "service" || $route.name === "deploy"}
-        <!-- One Services screen: the detail and deploy sheets open over its list. -->
         <Services
           detail={$route.name === "service" ? $route.params.name : null}
           deploying={$route.name === "deploy"}
@@ -199,7 +193,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* Sidebar: quiet, flush with the background, separated by a hairline. */
   .sidebar {
     position: sticky;
     top: 0;
@@ -347,7 +340,6 @@
     display: none;
   }
 
-  /* Narrow desktop windows: the sidebar folds to an icon rail. */
   @media (max-width: 799px) {
     .shell {
       grid-template-columns: var(--rail-w) minmax(0, 1fr);
@@ -378,7 +370,6 @@
     }
   }
 
-  /* Phones: bottom tabs, respecting the safe areas. */
   @media (max-width: 639px) {
     .shell,
     .shell.bare {

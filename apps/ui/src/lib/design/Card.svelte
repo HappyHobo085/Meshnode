@@ -46,8 +46,6 @@
   .lg {
     padding: var(--s-6);
   }
-  /* The device edge: a 3 px seam of the device's own hue, the thread that ties a device's
-     card, monogram and chips together on every screen. */
   .edged::before {
     content: "";
     position: absolute;

@@ -33,7 +33,6 @@ impl AdminBackend for Daemon {
         let inner = &*self.inner;
         match req {
             R::Status => {
-                // Lock order: `run`, then `cfg`.
                 let run = inner.run.read().await;
                 let cfg = inner.cfg.lock().await;
                 AdminResponse::Status(self.status_info(run.as_ref(), Some(&cfg)))
@@ -68,7 +67,6 @@ impl AdminBackend for Daemon {
                 interval_ms,
                 timeout_ms,
             } => {
-                // Only the node handle is kept: the run lock is not held for the probe.
                 let (handle, peer) = {
                     let run = match inner.running_or(inner.run.read().await) {
                         Ok(r) => r,
@@ -144,7 +142,6 @@ impl Daemon {
             s.mesh_id = Some(run.node.mesh());
             let own = members.iter().find(|m| m.id == me);
             s.role = own.map(|m| m.role);
-            // Until the membership shows this node's info, `meshd.toml` has it.
             match own.and_then(|m| m.info.as_ref()) {
                 Some(i) => (s.name, s.tags) = (Some(i.name.clone()), i.tags.clone()),
                 None => {
@@ -216,7 +213,6 @@ impl Daemon {
         }
         let stopped = inner.stop_node(deadline).await;
         if stopped == Stopped::Busy {
-            // The node may still be running: nothing is deleted.
             return AdminResponse::error(
                 ErrorCode::Internal,
                 "reset refused: the node is busy and could not be stopped; nothing was deleted, try again",
@@ -244,8 +240,6 @@ impl Daemon {
 
     async fn config_set(&self, key: &str, value: &str) -> AdminResponse {
         let inner = &*self.inner;
-        // Lock order everywhere: `transition`, then `run`, then `cfg`. A name or tags change
-        // waits for an Init or Join in progress, so the node started there takes it too.
         let _t = match key {
             "name" | "tags" => Some(inner.transition.lock().await),
             _ => None,
@@ -258,8 +252,6 @@ impl Daemon {
             Err(e) => return AdminResponse::error(ErrorCode::InvalidArgument, e.to_string()),
         };
         if !restart_required && let Some(run) = run.as_ref() {
-            // Both fields, from `meshd.toml`: a lagging membership snapshot must not
-            // write back an older name or tags.
             if let Err(e) = run
                 .node
                 .set_info(Some(new.name.clone()), Some(new.tags.clone()))
@@ -292,7 +284,6 @@ impl Daemon {
                     .into_iter()
                     .map(|m| member_view(m, me))
                     .collect();
-                // Until the membership shows this node's info, `meshd.toml` has it.
                 if let Some(v) = views
                     .iter_mut()
                     .find(|v| v.is_self && v.platform.is_empty())
@@ -325,10 +316,6 @@ impl Daemon {
                 AdminResponse::Ok
             }
             R::SetInfo { name, tags } => {
-                // Both fields, the unchanged one from `meshd.toml`, so that a lagging
-                // membership snapshot cannot write back an older value.
-                // The cfg lock is held across the node call and the save, as in
-                // `config_set`.
                 let mut cfg = self.inner.cfg.lock().await;
                 let mut new = cfg.clone();
                 if let Some(n) = name {
@@ -346,7 +333,6 @@ impl Daemon {
             R::SetTagsOf { id, tags } => {
                 is_member(node, id)?;
                 if id == node.node_id() {
-                    // Through `set_info` with both fields (see `SetInfo`).
                     let mut cfg = self.inner.cfg.lock().await;
                     let mut new = cfg.clone();
                     new.tags = tags;

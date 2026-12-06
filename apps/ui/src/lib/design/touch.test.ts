@@ -42,7 +42,6 @@ it("toggle_chip_meets_the_touch_target_on_coarse_pointers", () => {
   const toggle = rules.match(/\.toggle\s*\{([^}]*)\}/);
   expect(toggle, "a .toggle rule under (pointer: coarse)").not.toBeNull();
   const body = toggle?.[1] ?? "";
-  // At least 44 px tall: the touch token itself, not a smaller fixed height.
   expect(body).toMatch(/(min-)?height:\s*var\(--touch\)/);
   expect(body).not.toMatch(/(^|[^-])height:\s*\d+px/);
 });
@@ -52,8 +51,6 @@ it("sheet_close_button_never_shrinks_beside_a_long_title", () => {
   expect(close?.[1] ?? "").toMatch(/flex-shrink:\s*0/);
 });
 
-// Every control the screens draw themselves (not through Button/Chip/Field) that is smaller
-// than 44 px by default must reach the touch target on coarse pointers.
 it.each([
   ["AddDevice", ".back", addDevice],
   ["AddDevice", ".segment", addDevice],

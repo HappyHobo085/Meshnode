@@ -45,7 +45,6 @@ pub fn member_bytes(id: &NodeId, role: Role) -> [u8; MEMBER_LEN] {
 
 /// `_mesh` register value of `info/<hex>`: raw postcard, no version byte.
 pub fn encode_info(info: &MemberInfo) -> Vec<u8> {
-    // Serializing into a Vec cannot fail for this type.
     postcard::to_allocvec(info).unwrap_or_default()
 }
 
@@ -159,7 +158,6 @@ fn all_members(store: &CoreStore, set: &str) -> Result<Vec<Vec<u8>>, StoreError>
 impl MembershipSnapshot {
     /// Blocking; reads the `members` and `removed` sets and each member's `info` / `addr`.
     pub fn load(store: &CoreStore, genesis: &MeshGenesis) -> Result<Self, StoreError> {
-        // Host wins over client; the founder is always a host.
         let mut roles: BTreeMap<NodeId, Role> = BTreeMap::new();
         roles.insert(genesis.founder, Role::Host);
         for m in all_members(store, MEMBERS)? {
@@ -191,10 +189,6 @@ impl MembershipSnapshot {
             members.insert(id, MemberEntry { role, info, addr });
         }
 
-        // Per node: the highest cutoff, with every element that decodes to it. Postcard
-        // ignores trailing bytes, so one record can exist as several byte variants (one
-        // element each); they are the same record, and its remover is the lowest origin
-        // of any of them, so adding a variant cannot change `by`.
         let mut best: BTreeMap<NodeId, (u64, Vec<Vec<u8>>)> = BTreeMap::new();
         for raw in all_members(store, REMOVED)? {
             let rec = match postcard::from_bytes::<RemovalRecord>(&raw) {
@@ -214,7 +208,6 @@ impl MembershipSnapshot {
         }
         let mut removed = BTreeMap::new();
         for (id, (cutoff, raws)) in best {
-            // Identical records from several removers are one element; take the lowest origin.
             let mut by: Option<NodeId> = None;
             for raw in &raws {
                 for origin in store.set_member_origins(MESH_NS, REMOVED, raw)? {

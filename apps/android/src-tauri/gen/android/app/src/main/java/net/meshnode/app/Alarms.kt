@@ -27,7 +27,6 @@ object Alarms {
         am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
       }
     } catch (e: SecurityException) {
-      // The exact-alarm grant was revoked in between.
       Log.w(TAG, "exact restart alarm refused; using an inexact one", e)
       am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
     }

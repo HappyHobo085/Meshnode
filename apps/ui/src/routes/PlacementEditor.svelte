@@ -23,7 +23,6 @@
     { kind: "nodes", label: "Chosen hosts" },
   ];
 
-  // What each mode had selected, so switching modes and back doesn't lose a choice.
   let lastTags = $state<string[]>([]);
   let lastIds = $state<string[]>([]);
   const tags = $derived(value.kind === "tags" ? value.tags : lastTags);
@@ -165,7 +164,6 @@
     min-width: 0;
   }
 
-  /* The three modes: a segmented control built from radios. */
   .segments {
     display: inline-flex;
     flex-wrap: wrap;
@@ -219,7 +217,6 @@
     align-items: center;
   }
 
-  /* A host to pick: its monogram and name, edged in its hue when chosen. */
   .host {
     display: inline-flex;
     align-items: center;

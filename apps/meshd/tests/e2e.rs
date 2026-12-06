@@ -99,8 +99,6 @@ fn free_port() -> u16 {
 /// Starts an uninitialised daemon (offline, gateway on a free loopback port) and waits for
 /// its admin endpoint.
 fn start() -> Node {
-    // `free_port` races with parallel tests: a daemon that exits during start-up (its port
-    // was taken) is started again on a fresh port, up to 3 attempts in all.
     for _ in 0..2 {
         if let Some(node) = try_start() {
             return node;
@@ -189,7 +187,6 @@ fn two_daemons_serve_and_remove() {
         });
     }
 
-    // Deploy a static site on A (placement: all hosts); fetch it through B's gateway.
     let site = TempDir::new().unwrap();
     std::fs::write(
         site.path().join("index.html"),
@@ -208,7 +205,6 @@ fn two_daemons_serve_and_remove() {
     });
     assert_eq!(got.unwrap().1, "<h1>hello from the mesh</h1>");
 
-    // A removes B; B notices.
     let b_id: String = status(b.data())["node_id"]
         .as_array()
         .expect("node_id is a byte array")
@@ -221,7 +217,6 @@ fn two_daemons_serve_and_remove() {
     });
     assert_ne!(status(a.data())["state"], "Removed");
 
-    // Both daemons stop; afterwards nothing answers on their admin endpoints.
     let sb = b.daemon.stop();
     let sa = a.daemon.stop();
     #[cfg(unix)]

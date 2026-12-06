@@ -147,7 +147,6 @@ impl RelocatingTransport {
                 call(PipeTransport::new(l.endpoint)).await
             }
             Err(e) if is_unreachable(&e) => {
-                // It had just been found and is gone already.
                 lock(&self.current).take();
                 Err(e)
             }
@@ -167,7 +166,6 @@ impl AdminTransport for RelocatingTransport {
     }
 
     async fn stream(&self, req: AdminRequest, tx: mpsc::Sender<String>) -> Result<(), UiError> {
-        // `DaemonUnreachable` comes from connecting, before any line was sent.
         self.with_retry(|t| {
             let (req, tx) = (req.clone(), tx.clone());
             async move { t.stream(req, tx).await }

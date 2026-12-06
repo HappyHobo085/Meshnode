@@ -114,7 +114,6 @@ async fn client_store_holds_only_mesh() {
         get(&b, "svc", "k").await.is_some()
     })
     .await;
-    // C's vector moves past A's svc op (a covered marker from a Full host).
     caught_up_with(&c, &a).await;
     assert_no_svc(&c).await;
     wait_until("C sees both hosts", T, || async {
@@ -144,7 +143,6 @@ async fn client_join_catch_up_is_scoped() {
     a.store().set("svc", "k", b"v".to_vec()).await.unwrap();
     let ticket = a.invite(Role::Client, TTL).await.unwrap();
     let c = join(d[1].path(), "c", &ticket).await;
-    // Set before any session ran.
     assert_eq!(c.scope(), Scope::client());
     assert!(c.wait_first_sync(T).await);
     caught_up_with(&c, &a).await;
@@ -153,7 +151,6 @@ async fn client_join_catch_up_is_scoped() {
         c.members().iter().any(|m| m.id == a.node_id())
     })
     .await;
-    // Reopened, it is still a client.
     c.shutdown().await;
     let c = Node::open(test_cfg(d[1].path(), "c").0).await.unwrap();
     assert_eq!(c.scope(), Scope::client());
@@ -172,7 +169,6 @@ async fn client_receives_mesh_writes() {
             .any(|m| m.id == a.node_id() && m.info.as_ref().is_some_and(|i| i.name == "renamed"))
     })
     .await;
-    // And a client's own `_mesh` write reaches the hosts.
     c.set_info(Some("phone".into()), None).await.unwrap();
     wait_until("A sees C's new name", T, || async {
         a.members()
@@ -198,12 +194,10 @@ async fn host_syncing_only_from_client_gets_data_later() {
             .unwrap();
     }
     a.store().set("svc", "k", b"v".to_vec()).await.unwrap();
-    // A `_mesh` op above the svc run.
     a.set_info(Some("a2".into()), None).await.unwrap();
     caught_up_with(&c, &a).await;
     caught_up_with(&b, &a).await;
 
-    // D's id before it exists, so the hosts can shut it out from the start.
     let id_d = NodeId(
         mesh_core::local::load_or_create_key(d[3].path())
             .unwrap()
@@ -215,7 +209,6 @@ async fn host_syncing_only_from_client_gets_data_later() {
     let dn = join(d[3].path(), "d", &c.invite(Role::Host, TTL).await.unwrap()).await;
     assert_eq!(dn.scope(), Scope::Full);
     assert!(dn.wait_first_sync(T).await, "D synced with C");
-    // Several more complete rounds with C: everything C would ever send has arrived.
     let r0 = dn.handle().rounds_with_for_test(c.node_id());
     dn.sync_now();
     wait_until("more rounds with C", T, || async {
@@ -258,7 +251,6 @@ async fn scope_role_mismatch_refused() {
     )
     .await;
     assert!(c.wait_first_sync(T).await);
-    // Test hook: C now announces Full although A lists it as a client.
     c.store().inner().set_scope(Scope::Full);
     wait_until("A refuses C with PROTOCOL", T, || async {
         c.sync_now();
@@ -460,7 +452,6 @@ async fn covered_from_partial_peer_ignored() {
     next_round(&mut h.events).await;
     assert_eq!(a.inner().version_vector().unwrap(), before, "vv unchanged");
     assert_eq!(a.inner().next_seq().unwrap(), before.get(&id(1)) + 1);
-    // A round with a partial peer is not a full sync: its vv[me] proves nothing.
     assert_eq!(a.inner().synced_self_seq().unwrap(), synced_before);
     assert!(!join.is_finished());
 }
@@ -486,7 +477,6 @@ async fn partial_peer_served_scoped() {
             _ => {}
         }
     }
-    // members ×3 (seqs 1-3), app ×4 (4-7) covered, then `_mesh` 8.
     assert_eq!(covered, vec![7]);
     assert_eq!(own, 8);
 }
@@ -495,13 +485,11 @@ async fn partial_peer_served_scoped() {
 async fn hello_scope_must_match_role() {
     let dir = tempfile::tempdir().unwrap();
     let a = founder_store(dir.path());
-    // A host announcing Partial, a client announcing Full: refused.
     for (peer, scope) in [(id(2), Scope::client()), (id(3), Scope::Full)] {
         let (join, _h, mut raw) = run_against_raw(&a, peer);
         raw.send(&hello(VersionVector::default(), scope)).await;
         assert!(matches!(end_of(join).await, SessionEnd::Protocol(_)));
     }
-    // Matching scopes, and a peer with no known role, are served.
     for (peer, scope) in [
         (id(2), Scope::Full),
         (id(3), Scope::client()),
@@ -575,7 +563,6 @@ async fn stale_store_and_fresh_host_end_stale() {
     raw.send(&hello(VersionVector::default(), Scope::Full))
         .await;
     assert!(matches!(end_of(join).await, SessionEnd::Stale));
-    // Nothing was sent to it.
     assert!(matches!(
         timeout(
             Duration::from_secs(1),
@@ -615,7 +602,6 @@ async fn stale_store_syncs_with_stale_host() {
 async fn fresh_client_round_refreshes_time_only_if_not_stale() {
     let mut vv = VersionVector::default();
     vv.set(id(1), 100);
-    // Not stale (10 days since its last full sync): refreshed to now.
     let dir = tempfile::tempdir().unwrap();
     let (a, clock) = founder_store_with_clock(dir.path());
     a.inner().mark_full_sync(0).unwrap();
@@ -632,7 +618,6 @@ async fn fresh_client_round_refreshes_time_only_if_not_stale() {
     assert_eq!(a.inner().synced_self_seq().unwrap(), seq);
     assert!(!join.is_finished());
 
-    // Stale: the same round refreshes nothing.
     let dir = tempfile::tempdir().unwrap();
     let a = stale_founder_store(dir.path());
     let synced = a.inner().last_full_sync_ms().unwrap();
@@ -684,7 +669,6 @@ async fn inherited_staleness_is_clamped() {
     clock.advance(200 * 86_400_000);
     let now = mesh_hlc::WallClock::now_ms(&clock);
     let (_join, mut h, mut raw) = run_against_raw(&a, id(2));
-    // A "stale" peer whose time is recent (lie or clock skew).
     raw.send(&hello_with(
         VersionVector::default(),
         Scope::Full,
@@ -717,7 +701,6 @@ async fn live_markers_never_above_announced() {
     raw.until_done().await;
     raw.send(&SyncMsg::Done).await;
 
-    // Live: out-of-scope writes, then a `_mesh` write.
     for i in 0..3 {
         a.set("app", &format!("live{i}"), b"x".to_vec())
             .await
@@ -794,8 +777,6 @@ async fn advertise_before_hello_is_protocol_error() {
     let mut huge = VersionVector::default();
     huge.set(x, 1_000);
     raw.send(&SyncMsg::Advertise { vv: huge }).await;
-    // The session ends on the Advertise itself and drops its read half, so this write may
-    // find the pipe already closed; either way the Covered must raise nothing.
     let covered = SyncMsg::Covered {
         origin: x,
         upto: 500,
@@ -924,14 +905,12 @@ async fn marker_after_reset_ends_session() {
     raw.send(&hello(adv, Scope::Full)).await;
     assert!(matches!(raw.recv().await, Some(SyncMsg::Hello { .. })));
     raw.until_done().await;
-    // The store is reset (a re-bootstrap) after our Hello went out.
     h.pulls.begin_epoch();
     raw.send(&SyncMsg::Covered { origin: x, upto: 3 }).await;
     let end = timeout(Duration::from_secs(5), join)
         .await
         .expect("session ends")
         .unwrap();
-    // The session spans the reset (ruling R10; before it, the latest-Hello guard).
     assert!(matches!(end, SessionEnd::Reset), "{end:?}");
     assert_eq!(a.inner().version_vector().unwrap().get(&x), 0);
 }
@@ -956,7 +935,6 @@ async fn rebuild_takes_data_only_from_fresh_full_peers() {
         assert!(matches!(end, SessionEnd::Closed), "{peer:?}: {end:?}");
         assert!(!h.pulls.reached(1), "{peer:?}");
     }
-    // A client is fine.
     let dir = tempfile::tempdir().unwrap();
     let a = founder_store(dir.path());
     let (join, h, mut raw) = run_against_raw(&a, id(3));
@@ -999,7 +977,6 @@ async fn fresh_store_applying_stale_ops_turns_stale() {
     clock.advance(200 * 86_400_000);
     a.inner().mark_full_sync(0).unwrap();
     assert!(!a.inner().is_stale().unwrap());
-    // Ops of member 2 (a host), as a stale peer 2 would send them.
     let b = CoreStore::open(
         &dir.path().join("b.redb"),
         mesh(),
@@ -1056,7 +1033,6 @@ async fn no_serving_under_a_hello_from_before_a_reset() {
         id(2),
         quiet(),
     );
-    // A dials, so its Hello goes out first, while it is stale (and not paused).
     let join = tokio::spawn(run_session(ctx, n_r, n_w, true));
     let mut raw = Raw { r: raw_r, w: raw_w };
     match raw.recv().await {
@@ -1065,20 +1041,15 @@ async fn no_serving_under_a_hello_from_before_a_reset() {
         }
         other => panic!("{other:?}"),
     }
-    // The re-bootstrap runs to completion before the peer's reply arrives: a new epoch,
-    // and the rebuilt store is fresh.
     h.pulls.begin_epoch();
     a.inner().mark_full_sync(0).unwrap();
     assert!(!a.inner().is_stale().unwrap());
-    // The session may already have ended (it spans the reset), so the write may fail.
     let _ = write_frame(&mut raw.w, &hello(VersionVector::default(), Scope::Full)).await;
     let end = timeout(Duration::from_secs(5), join)
         .await
         .expect("session ends")
         .unwrap();
-    // The session spans the reset (ruling R10).
     assert!(matches!(end, SessionEnd::Reset), "{end:?}");
-    // Nothing was served under the old Hello.
     loop {
         match timeout(
             Duration::from_secs(1),
@@ -1115,10 +1086,8 @@ async fn round_spanning_a_reset_records_no_inheritance() {
     .await;
     assert!(matches!(raw.recv().await, Some(SyncMsg::Hello { .. })));
     raw.until_done().await;
-    // The store is reset (a new epoch) before the peer's Done completes the round.
     h.pulls.begin_epoch();
     raw.send(&SyncMsg::Done).await;
-    // The session spans the reset: it ends instead of completing the round (R10).
     assert!(matches!(end_of(join).await, SessionEnd::Reset));
     assert_eq!(
         a.inner().last_full_sync_ms().unwrap(),
@@ -1165,7 +1134,6 @@ async fn round_spanning_a_reset_records_no_taint() {
     assert!(matches!(raw.recv().await, Some(SyncMsg::Hello { .. })));
     raw.send(&SyncMsg::Ops { ops }).await;
     raw.until_done().await;
-    // The op is applied, then the store is reset (a new epoch), then the round completes.
     timeout(T, async {
         while a.inner().get("app", "old").unwrap().is_none() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1175,7 +1143,6 @@ async fn round_spanning_a_reset_records_no_taint() {
     .expect("op applied");
     h.pulls.begin_epoch();
     raw.send(&SyncMsg::Done).await;
-    // The session spans the reset: it ends instead of completing the round (R10).
     assert!(matches!(end_of(join).await, SessionEnd::Reset));
     assert_eq!(
         a.inner().last_full_sync_ms().unwrap(),
@@ -1185,7 +1152,6 @@ async fn round_spanning_a_reset_records_no_taint() {
     assert!(!a.inner().is_stale().unwrap());
 }
 
-// ---------------------------------------------------------------- role upgrade (Task 4)
 
 /// A re-invites client C as a host: `_mesh` lists C as a host too (host outranks client).
 async fn list_as_host(by: &Node, c: NodeId) {
@@ -1244,7 +1210,6 @@ async fn client_upgraded_to_host_rebootstraps_full() {
     let d = dirs(3);
     let (a, b, c) = mesh_abc(&d).await;
     svc_writes(&a, 5).await;
-    // An own `_mesh` write of the client, re-applied after the reset.
     c.set_info(Some("c-before".into()), None).await.unwrap();
     caught_up_with(&c, &a).await;
     assert_no_svc(&c).await;
@@ -1283,13 +1248,11 @@ async fn client_upgraded_to_host_rebootstraps_full() {
             .any(|m| m.id == c.node_id() && m.info.as_ref().is_some_and(|i| i.name == "c-before")),
         "own `_mesh` write kept"
     );
-    // A host now: it writes outside `_mesh`, and the hosts take it.
     c.store().set("svc", "from-c", b"c".to_vec()).await.unwrap();
     wait_until("A and B get C's svc write", T, || async {
         get(&a, "svc", "from-c").await.is_some() && get(&b, "svc", "from-c").await.is_some()
     })
     .await;
-    // No second run: an upgraded store never triggers again.
     let r0 = c.handle().rounds_with_for_test(a.node_id());
     wait_until("more rounds with A", T, || async {
         c.sync_now();
@@ -1300,7 +1263,6 @@ async fn client_upgraded_to_host_rebootstraps_full() {
         !saw_starting(&mut ec),
         "no second re-bootstrap after the upgrade"
     );
-    // Reopened, it stays Full, and does not re-bootstrap either.
     timeout(T, c.shutdown()).await.unwrap();
     let c = Node::open(test_cfg(d[2].path(), "c").0).await.unwrap();
     let mut ec = c.subscribe();
@@ -1370,7 +1332,6 @@ async fn upgrade_resumes_as_full_after_a_crash() {
     c.crash_after_reset();
     list_as_host(&a, c.node_id()).await;
     wait_until("C crashed after the reset", T, || async { c.is_stopped() }).await;
-    // The store was reset and is being rebuilt as Full: its own scope is still Partial.
     assert!(matches!(
         c.status(),
         mesh_core::NodeStatus::Rebootstrapping { .. }
@@ -1446,14 +1407,12 @@ async fn upgrading_peer_may_announce_either_scope() {
 async fn rebuilding_stale_store_keeps_a_fresh_full_peer() {
     let dir = tempfile::tempdir().unwrap();
     let a = stale_founder_store(dir.path());
-    // Paused, reset not done yet: as before.
     let (join, h, mut raw) = run_against_raw(&a, id(2));
     h.serve_paused
         .store(true, std::sync::atomic::Ordering::SeqCst);
     raw.send(&hello(VersionVector::default(), Scope::Full))
         .await;
     assert!(matches!(end_of(join).await, SessionEnd::Stale));
-    // Rebuilding (a new epoch began), and the store is stale: the session goes on.
     let (join, h, mut raw) = run_against_raw(&a, id(2));
     h.serve_paused
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1496,7 +1455,6 @@ async fn round_recorded_after_a_reset_records_nothing() {
     })
     .await
     .expect("the round reached its record");
-    // The re-bootstrap resets the store and begins its epoch meanwhile.
     a.inner().reset_to_empty().unwrap();
     h.pulls.begin_epoch();
     h.pulls.hold_record_round(false);
@@ -1514,17 +1472,14 @@ async fn round_recorded_after_a_reset_records_nothing() {
 async fn removed_node_is_not_upgrading() {
     let dir = tempfile::tempdir().unwrap();
     let a = founder_store(dir.path());
-    // This node (the founder, always a host) is also listed as a client, and Partial.
     a.inner()
         .set_add(MESH_NS, MEMBERS, &member_bytes(&id(1), Role::Client))
         .unwrap();
     a.inner().set_scope(Scope::client());
-    // Control: an upgrade is due, so a Fresh Full peer's Hello ends the session.
     let (join, _h, mut raw) = run_against_raw(&a, id(2));
     raw.send(&hello(VersionVector::default(), Scope::Full))
         .await;
     assert!(matches!(end_of(join).await, SessionEnd::Stale));
-    // Removed: no upgrade.
     a.inner()
         .set_add(
             MESH_NS,
@@ -1561,11 +1516,9 @@ async fn marker_against_a_pre_reset_hello_never_lands() {
     raw.until_done().await;
     raw.send(&SyncMsg::Done).await;
     next_round(&mut h.events).await;
-    // The store is reset (a re-bootstrap) and a new epoch begins; a round starts.
     a.inner().reset_to_empty().unwrap();
     h.pulls.begin_epoch();
     let _ = h.cmds.send(mesh_core::sync::SessionCmd::StartRound).await;
-    // The peer has not read our new Hello yet: it serves from our pre-reset vector.
     let mut adv = VersionVector::default();
     adv.set(id(2), 50);
     let _ = write_frame(&mut raw.w, &SyncMsg::Advertise { vv: adv }).await;

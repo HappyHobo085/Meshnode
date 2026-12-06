@@ -32,10 +32,7 @@ static ANDROID_CONTEXT: OnceLock<SharedContext> = OnceLock::new();
 /// from any thread.
 struct SharedContext(AndroidContext);
 
-// SAFETY: see `SharedContext`: the JavaVM pointer and the global reference may be used from
-// any thread (each thread attaches itself to the VM).
 unsafe impl Send for SharedContext {}
-// SAFETY: as above; the value is never mutated after it is set.
 unsafe impl Sync for SharedContext {}
 
 /// [`AndroidContext`] provides the pointers required to interface with the jni on Android

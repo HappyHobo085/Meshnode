@@ -91,7 +91,6 @@ pub async fn deploy_static_dir(
     let deploy = ui.deploy_static(name, opts, Box::new(DirSource::new(path)), tx);
     let forward = async {
         while let Some(done) = rx.recv().await {
-            // A page gone mid-upload does not stop the upload.
             let _ = progress.send(done);
         }
     };

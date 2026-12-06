@@ -10,19 +10,14 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- QR scan on Join. Requested at runtime only by the barcode scanner plugin, when the user
-         taps Scan; the camera is optional (an invite can be pasted instead). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="false"
         tools:replace="android:required" />
-    <!-- The scanner plugin also asks for VIBRATE, for a command the page is not granted. -->
     <uses-permission android:name="android.permission.VIBRATE" tools:node="remove" />
 
-    <!-- Phones only: the template's Android TV (leanback) entries are removed; lint requires a
-         TV banner and an optional touchscreen with them. -->
 
     <application
         android:icon="@mipmap/ic_launcher"
@@ -54,7 +49,6 @@
                 android:value="Self-hosted peer-to-peer mesh node serving the owner's devices" />
         </service>
 
-        <!-- Exported for the system broadcasts only (both are protected broadcasts). -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

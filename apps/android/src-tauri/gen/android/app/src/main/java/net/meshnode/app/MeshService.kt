@@ -100,11 +100,9 @@ class MeshService : Service() {
     try {
       MeshNative.initAndroid(applicationContext)
     } catch (t: Throwable) {
-      // A failure inside initAndroid is recorded by Rust and makes start() fail visibly.
       Log.e(TAG, "initAndroid failed", t)
     }
     instance = this
-    // Only what startForeground needs; the rest waits for the foreground (setUp).
     createChannel()
   }
 
@@ -142,21 +140,15 @@ class MeshService : Service() {
     val prefs = Prefs(this)
     val userStopped = prefs.userStopped
     if (intent == null && (userStopped || prefs.refusedIncompatible)) {
-      // A sticky restart after the user stopped it, or after incompatible data was refused
-      // (not a startForegroundService): stay stopped.
       stopSelfResult(lastStartId)
       return START_NOT_STICKY
     }
-    // Every startForegroundService must be answered by startForeground, also when already
-    // in the foreground, and also when it is about to stop again.
     if (!enterForeground()) {
-      // Android refused the background start: tell the user instead of failing silently.
       if (!userStopped) Alerts.restartNeeded(this)
       stopSelfResult(lastStartId)
       return START_NOT_STICKY
     }
     if (userStopped && action != ACTION_START) {
-      // Only the user's Start (ACTION_START) overrides a Stop.
       if (!stopping) {
         leaveForeground()
         stopSelfResult(lastStartId)
@@ -193,9 +185,6 @@ class MeshService : Service() {
       unregisterReceiver(powerReceiver)
       powerReceiverRegistered = false
     }
-    // No node runs without the service. stop() first, so Rust releases its locks itself
-    // (Power::close) and does not record them as held after Kotlin let them go; then
-    // releaseAll() as the backstop: no wake lock outlives the service.
     val locks = WakeLocks.get(this)
     if (!stopRan) {
       stopRan = true
@@ -233,7 +222,7 @@ class MeshService : Service() {
     if (startInFlight) return
     startInFlight = true
     starting = true
-    stopRan = false // a new node: onDestroy must stop it unless a Stop does
+    stopRan = false
     if (!nodeUp) post(NotificationText.starting())
     val dir = dataDir(this)
     scope.launch {
@@ -244,7 +233,6 @@ class MeshService : Service() {
         val s = start(dir.path)
         Prefs(this@MeshService).refusedIncompatible = false
         if (s.state == FfiState.STOPPED) {
-          // A later stop() won: stopped, not running.
           stopWon = true
           nodeUp = false
         } else {
@@ -253,7 +241,6 @@ class MeshService : Service() {
       } catch (e: CancellationException) {
         throw e
       } catch (e: FfiException.Incompatible) {
-        // Data from an incompatible version: no automatic retry until the app is opened.
         nodeUp = false
         Prefs(this@MeshService).refusedIncompatible = true
         text = NotificationText.failed(e.message ?: e.javaClass.simpleName)
@@ -274,7 +261,6 @@ class MeshService : Service() {
     startInFlight = false
     starting = false
     if (text != null) post(text)
-    // A stop that won is followed by Start only if the user pressed Start meanwhile.
     if (stopWon && !stopping && !Prefs(this).userStopped) startNode()
   }
 
@@ -301,7 +287,6 @@ class MeshService : Service() {
   private fun finishStop() {
     stopping = false
     if (pendingStart) {
-      // Start was pressed while stopping.
       pendingStart = false
       startNode()
       return
@@ -364,7 +349,6 @@ class MeshService : Service() {
       Alerts.clearRestartNeeded(this)
       true
     } catch (e: RuntimeException) {
-      // ForegroundServiceStartNotAllowedException (a background start) or a SecurityException.
       Log.e(TAG, "startForeground refused", e)
       false
     }
@@ -421,7 +405,6 @@ class MeshService : Service() {
       addAction(Intent.ACTION_SCREEN_ON)
       addAction(Intent.ACTION_SCREEN_OFF)
     }
-    // System broadcasts reach a not-exported receiver.
     ContextCompat.registerReceiver(this, powerReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     powerReceiverRegistered = true
   }
@@ -463,10 +446,8 @@ class MeshService : Service() {
       networkDebounce?.cancel()
       networkDebounce = scope.launch {
         delay(NETWORK_DEBOUNCE_MS)
-        // Not cancelled by a later callback once started.
         scope.launch {
           try {
-            // Node::wake rebinds iroh itself (network_change), so no networkChanged() here.
             wake(FfiWakeReason.NETWORK)
           } catch (e: CancellationException) {
             throw e
@@ -520,7 +501,6 @@ class MeshService : Service() {
       )
       if (!allowed) return false
       if (instance == null && backgroundStartRefused(app, trigger)) {
-        // Android would refuse it: say so instead of trying.
         Log.w(TAG, "$trigger: a background start would be refused; posting the alert")
         Alerts.restartNeeded(app)
         return false

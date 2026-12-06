@@ -26,7 +26,6 @@
   const platform = $derived(platformOf(member.platform));
   const shownTags = $derived(expanded ? member.tags : member.tags.slice(0, FOLD));
   const hidden = $derived(member.tags.length - shownTags.length);
-  // A member on a version this device cannot sync with: said so instead of "Offline".
   const incompatible = $derived(
     member.incompatible && !member.isSelf
       ? `Incompatible version${member.version ? ` (${member.version})` : ""}`
@@ -42,7 +41,6 @@
   );
   const sync = $derived(member.lag === 0 ? "Up to date" : `${member.lag.toLocaleString()} behind`);
 
-  // The card menu (other devices only): Remove device…
   const uid = $props.id();
   let menuOpen = $state(false);
   let menuButton: HTMLButtonElement | undefined = $state();
@@ -67,7 +65,6 @@
     }
   }
 
-  // A press anywhere outside the menu closes it.
   $effect(() => {
     if (!menuOpen) return;
     const onDown = (e: PointerEvent) => {
@@ -238,7 +235,6 @@
     white-space: nowrap;
   }
 
-  /* The card menu: a quiet "more" button, a small popover with the one action. */
   .menu-wrap {
     position: relative;
     flex: none;
@@ -299,7 +295,6 @@
     background: var(--surface-2);
   }
 
-  /* Four small facts, two by two: easy to scan across many cards. */
   .facts {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -134,7 +134,6 @@ async fn connection_without_access_to_the_service_says_so() {
     transport.relocate().await;
     assert!(!transport.connection().no_access);
     std::fs::set_permissions(&system, std::fs::Permissions::from_mode(0o000)).unwrap();
-    // Root ignores the mode: the case cannot be made.
     let denied = std::fs::read_dir(&system).is_err();
     let c = transport.connection();
     std::fs::set_permissions(&system, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -158,26 +157,21 @@ async fn locator_relocates_after_daemon_restart() {
         Arc::new(move || t.clone() as Arc<dyn AdminTransport>),
         Platform::DesktopWindows,
     );
-    // The first command finds the daemon.
     ui.status().await.expect("status");
     assert_eq!(transport.connection().kind, ConnectionKindDto::User);
     let base = transport.relocations();
 
-    // It goes away: one relocate, which finds nothing.
     d.shutdown().await;
     let err = ui.status().await.unwrap_err();
     assert_eq!(err.code, UiErrorCode::DaemonUnreachable, "{err:?}");
     assert_eq!(transport.relocations(), base + 1);
     assert_eq!(transport.connection().kind, ConnectionKindDto::None);
 
-    // A new daemon on the same directory: the next command locates it and succeeds.
     let d = daemon_on(user.path()).await;
     ui.status().await.expect("status after restart");
     assert_eq!(transport.relocations(), base + 2);
     assert_eq!(transport.connection().kind, ConnectionKindDto::User);
 
-    // It goes away and one comes up on the other candidate: the stale endpoint fails, one
-    // relocate finds the new daemon and the retry succeeds.
     d.shutdown().await;
     let d = daemon_on(system.path()).await;
     ui.status().await.expect("status after moving");
@@ -211,7 +205,6 @@ fn built_meshd() -> Option<PathBuf> {
     if let Some(t) = std::env::var_os("CARGO_TARGET_DIR") {
         dirs.push(PathBuf::from(t).join("debug"));
     }
-    // <target>/debug/deps/<this test>
     if let Ok(me) = std::env::current_exe()
         && let Some(debug) = me.parent().and_then(Path::parent)
     {
@@ -241,7 +234,6 @@ async fn run_user_spawns_daemon() {
         return;
     };
     let data = TempDir::new().unwrap();
-    // Off the network, the gateway on a free loopback port.
     std::fs::write(
         data.path().join("meshd.toml"),
         format!(

@@ -1,16 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates the UniFFI Kotlin bindings of mesh-client-ffi (package net.meshnode.client)
-# into crates/mesh-client-ffi/kotlin/net/meshnode/client/, from the HOST library (the
-# bindings are read from the library's UniFFI metadata, which is the same on every target).
-#
 # Usage: scripts/gen-client-bindings.sh [--check]
-#   --check  generate into a temporary directory and fail if the committed copy differs
 #            (CI: the committed bindings must be current).
-#
-# The generator is mesh-client-ffi's `uniffi-bindgen` binary, run from the root workspace
-# so that crates/mesh-client-ffi/uniffi.toml applies. Re-run this whenever the exported
-# interface changes, and commit the result. The output is always unformatted (no ktlint,
-# whatever is installed), so a regeneration and --check produce the same bytes.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,7 +37,6 @@ if [ "$check" = 1 ]; then
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     gen "$tmp"
-    # --strip-trailing-cr: a Windows checkout may have CRLF line ends.
     if ! diff -r --strip-trailing-cr "$tmp/$pkg" "$out/$pkg"; then
         echo "the committed Kotlin bindings are out of date: run scripts/gen-client-bindings.sh" >&2
         exit 1

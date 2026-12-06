@@ -247,7 +247,6 @@ async fn deploy_wasm_on_a_served_on_b() {
         .unwrap();
     wait_ready(a, "counter", 1).await;
     wait_ready(b, "counter", 1).await;
-    // The module B fetched is service-owned there, so B's blob GC may collect it later.
     let owned = std::fs::read_to_string(n.dirs[1].path().join("services/owned.json")).unwrap();
     assert!(owned.contains(&hex::encode(module_of(&m))), "{owned}");
 
@@ -256,7 +255,6 @@ async fn deploy_wasm_on_a_served_on_b() {
     assert_eq!(call(b, "counter", "/").await, (200, "2".into()));
     wait_kv(&n.nodes[0], "counter", "n", "2").await;
     assert_eq!(call(a, "counter", "/").await, (200, "3".into()));
-    // The data size comes with the periodic rescan.
     wait_until("B reports the data size", T, || {
         status(b, "counter").is_some_and(|s| s.data_bytes > 0)
     })
@@ -280,8 +278,6 @@ async fn new_version_swaps_old_serves_until_ready() {
         .unwrap();
     wait_ready(b, "web", 1).await;
 
-    // v2's blob is withheld from B: A and B are partitioned, and only the manifest is
-    // hand-delivered to B.
     split(&n).await;
     let m2 = a
         .deploy_wasm("web", wasm("echo"), DeployOpts::default())
@@ -295,7 +291,6 @@ async fn new_version_swaps_old_serves_until_ready() {
             .is_some_and(|s| s.manifest == m2 && matches!(s.local, LocalStatus::Failed { .. }))
     })
     .await;
-    // B keeps serving v1 (the counter) meanwhile.
     let (code, body) = call(b, "web", "/?size=2").await;
     assert_eq!(code, 200);
     assert!(body.parse::<u64>().is_ok(), "v1 answers: {body}");
@@ -330,7 +325,6 @@ async fn placement_tags_and_nodes() {
     assert_eq!(status(c, "web").unwrap().placed_hosts, vec![ib]);
     assert_eq!(call(c, "web", "/").await, (503, NOT_PLACED.into()));
 
-    // Node list: C and A run it, B stops.
     a.set_placement("web", Placement::Nodes(vec![ic, ia]))
         .await
         .unwrap();
@@ -340,7 +334,6 @@ async fn placement_tags_and_nodes() {
     assert_eq!(call(b, "web", "/").await, (503, NOT_PLACED.into()));
     assert_eq!(call(c, "web", "/?size=1").await, (200, "a".into()));
 
-    // Back to tags; then C gains the tag and starts running it.
     a.set_placement("web", Placement::Tags(vec!["edge".into()]))
         .await
         .unwrap();
@@ -421,7 +414,6 @@ async fn undeploy_gives_404_data_kept() {
     wait_kv(&n.nodes[0], "counter", "n", "2").await;
     wait_kv(&n.nodes[1], "counter", "n", "2").await;
 
-    // The data survives a redeploy.
     a.deploy_wasm("counter", wasm("counter"), DeployOpts::default())
         .await
         .unwrap();
@@ -459,7 +451,6 @@ async fn purge_bumps_generation_hides_keys_and_sets() {
         })
         .await;
     }
-    // The counter starts again from 1, shared by both nodes, in the new namespace.
     assert_eq!(call(b, "counter", "/").await, (200, "1".into()));
     wait_kv(&n.nodes[0], &data_ns("counter", 1), "n", "1").await;
     assert_eq!(call(a, "counter", "/").await, (200, "2".into()));
@@ -499,7 +490,6 @@ async fn concurrent_deploys_lww_winner_everywhere() {
         }
     })
     .await;
-    // Both run the winner: either both echo or both count.
     let (ca, ra) = call(a, "web", "/?size=2").await;
     let (cb, rb) = call(b, "web", "/?size=2").await;
     assert_eq!((ca, cb), (200, 200));
@@ -546,12 +536,7 @@ async fn kv_write_refused_when_removed_gives_503() {
     assert_eq!(call(a, "counter", "/").await.0, 200);
     wait_kv(&n.nodes[1], "counter", "n", "1").await;
 
-    // Freeze B's deployer so the service is still active there when B learns of its
-    // removal (left alone, the deployer would unplace it: B is no longer effective).
     b.pause_deployer(true).await;
-    // Apart, the record reaches B by hand: over a live session A's reactor may close B with
-    // `REMOVED` before the record is pushed, and B would stay `RefusedAsRemoved` (writes
-    // still allowed by design) instead of `Removed`.
     split(&n).await;
     n.nodes[0].remove(n.id(1)).await.unwrap();
     n.nodes[1].deliver_from(&n.nodes[0]).await.unwrap();
@@ -559,9 +544,7 @@ async fn kv_write_refused_when_removed_gives_503() {
         matches!(n.nodes[1].status(), NodeStatus::Removed { .. })
     })
     .await;
-    // The write is refused by the store gate: the runtime's 503, with no body.
     assert_eq!(call(b, "counter", "/").await, (503, String::new()));
-    // Reads still work, so the 503 came from the write.
     assert_eq!(call(b, "counter", "/get?k=n").await, (200, "1".into()));
 
     b.pause_deployer(false).await;
@@ -589,9 +572,6 @@ async fn client_role_never_runs() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_role_purge_refused_before_any_write() {
-    // Sub-spec 8a final review I1: a client's store holds only `_mesh`, so it cannot
-    // tombstone the old namespace; bumping the generation anyway would leak the old data on
-    // every host for good.
     let n = net(&[], &[(Role::Client, &[])]).await;
     let (a, c) = (&n.svcs[0], &n.svcs[1]);
     a.deploy_wasm("counter", wasm("counter"), DeployOpts::default())
@@ -609,7 +589,6 @@ async fn client_role_purge_refused_before_any_write() {
         async move { current_generation(&store, "counter").await.unwrap() }
     };
     assert_eq!(gen_of(1).await, 0);
-    // Nothing reached the host either: its data and generation are unchanged.
     sleep(Duration::from_millis(500)).await;
     assert_eq!(gen_of(0).await, 0);
     assert_eq!(call(a, "counter", "/").await, (200, "2".into()));
@@ -625,7 +604,6 @@ async fn services_resume_after_restart() {
     } = net(&[], &[(Role::Host, &[])]).await;
     let cache = tempfile::tempdir().unwrap();
     let mmap = |p: &Path| CodeCache::Mmap(p.to_path_buf());
-    // B runs with a code cache.
     svcs.pop().unwrap().shutdown().await;
     svcs.push(start(&nodes[1], mmap(cache.path())).await);
     svcs[0]
@@ -636,7 +614,6 @@ async fn services_resume_after_restart() {
     assert_eq!(svcs[1].cache_stats(), (0, 1));
     assert_eq!(call(&svcs[1], "counter", "/").await, (200, "1".into()));
 
-    // Stop everything; B comes back alone, with no peer to fetch from.
     for s in svcs.drain(..).rev() {
         s.shutdown().await;
     }
@@ -699,7 +676,6 @@ async fn make_a_stale(n: &Net, clock: &ManualClock) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rebootstrap_freezes_services() {
     let clock = wall_now();
-    // Founder X, hosts A (index 1, the node that goes stale) and C (index 2).
     let n = net_on(Some(&clock), &[], &[(Role::Host, &[]), (Role::Host, &[])]).await;
     let (x, a, c) = (&n.nodes[0], &n.nodes[1], &n.nodes[2]);
     let svc_a = &n.svcs[1];
@@ -714,8 +690,6 @@ async fn rebootstrap_freezes_services() {
     let (ix, ia, ic) = (n.id(0), n.id(1), n.id(2));
     make_a_stale(&n, &clock).await;
 
-    // On contact A re-bootstraps. It is held before its reset while it is cut off again,
-    // so its store stays empty: nothing can refill `_mesh`.
     a.hold_rebootstrap_before_reset(true);
     let mut events = a.subscribe();
     a.heal();
@@ -741,7 +715,6 @@ async fn rebootstrap_freezes_services() {
             .is_empty()
     })
     .await;
-    // Two full deployer scans see the emptied store.
     let scans = svc_a.deployer_scans();
     wait_until("two deployer scans", T, || {
         svc_a.deployer_scans() >= scans + 2
@@ -791,7 +764,6 @@ async fn state_and_answer(svc: &Services, name: &str) -> (LocalState, u16, Strin
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn local_state_reports_each_state() {
     let clock = wall_now();
-    // Founder X, hosts A (index 1) and C (index 2).
     let n = net_on(Some(&clock), &[], &[(Role::Host, &[]), (Role::Host, &[])]).await;
     let (sx, sa) = (&n.svcs[0], &n.svcs[1]);
 
@@ -800,7 +772,6 @@ async fn local_state_reports_each_state() {
         (LocalState::NotDeployed, 404, NOT_DEPLOYED.into())
     );
 
-    // Placed on X only: active there, not placed on A.
     sx.deploy_wasm("web", wasm("echo"), opts(Placement::Nodes(vec![n.id(0)])))
         .await
         .unwrap();
@@ -815,7 +786,6 @@ async fn local_state_reports_each_state() {
         (LocalState::NotPlaced, 503, NOT_PLACED.into())
     );
 
-    // Placed on A, but A's deployer is paused: the manifest is there, nothing is loaded.
     sa.pause_deployer(true).await;
     sx.deploy_wasm("late", wasm("echo"), DeployOpts::default())
         .await
@@ -840,7 +810,6 @@ async fn local_state_reports_each_state() {
         (LocalState::Active, 200, "a".into())
     );
 
-    // A goes stale and starts to re-bootstrap; it is held before its store reset.
     let a = &n.nodes[1];
     make_a_stale(&n, &clock).await;
     a.hold_rebootstrap_before_reset(true);

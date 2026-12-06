@@ -110,7 +110,6 @@ it("settings_lists_only_the_spec_keys", async () => {
   expect(screen.getByRole("heading", { name: "Relay" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Appearance" })).toBeInTheDocument();
   expect(screen.queryByText(/log_level|discovery|windows_user_sid|max_memory/)).toBeNull();
-  // Which daemon this app talks to.
   expect(screen.getByText("System service")).toBeInTheDocument();
 });
 
@@ -132,7 +131,6 @@ it("settings_saves_name_and_tags_through_set_info", async () => {
 
 it("config_restart_required_notice", async () => {
   await mount();
-  // Relay: a custom URL.
   await fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
   const url = screen.getByLabelText("Relay URL");
   await fireEvent.input(url, { target: { value: "http://plain" } });
@@ -199,7 +197,6 @@ it("probe_summary_percentiles", async () => {
     expect.any(Function),
     expect.any(Function),
   );
-  // 20 answers of 10..200 ms, and two that failed.
   for (let i = 1; i <= 20; i++) {
     sample({ seq: i, ms: i * 10, connectMs: null, error: null });
     if (i === 5 || i === 15) {
@@ -214,7 +211,6 @@ it("probe_summary_percentiles", async () => {
   expect(value("p95")).toHaveTextContent("190 ms");
   expect(value("max")).toHaveTextContent("200 ms");
   expect(value("failed")).toHaveTextContent("2");
-  // The chart: one point per answer, one mark per failure, all SVG elements (no {@html}).
   const chart = screen.getByRole("img", { name: /Latency to Pixel/ });
   expect(chart.querySelectorAll("circle.sample")).toHaveLength(20);
   expect(chart.querySelectorAll(".fail")).toHaveLength(2);
@@ -270,11 +266,9 @@ it("probe_stops_while_hidden_and_says_so", async () => {
   setVisibility("visible");
   await tick();
   flushSync();
-  // Not restarted on its own (a new run would start the 20 samples over): it says it paused.
   expect(api.probe).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("status")).toHaveTextContent("Paused");
   expect(screen.getByRole("status")).toHaveTextContent("in the background");
-  // The sample taken before hiding is still shown.
   expect(screen.getByRole("img", { name: /Latency to Pixel: 1 answered/ })).toBeInTheDocument();
   await fireEvent.click(screen.getByRole("button", { name: "Resume" }));
   await tick();
@@ -314,7 +308,6 @@ it("power_policy_android_only", async () => {
 });
 
 it("reset_identity_is_offered_only_once_removed", async () => {
-  // The daemon refuses a reset unless the node was removed (mesh-host `reset_identity_by`).
   await mount();
   expect(screen.getByRole("button", { name: "Reset identity…" })).toBeDisabled();
   expect(screen.getByText(/remove it from another device/)).toBeInTheDocument();
@@ -350,8 +343,6 @@ it("settings_shows_the_second_node_notice_when_both_run", async () => {
 });
 
 it("reset_identity_without_a_name_asks_for_the_word_reset", async () => {
-  // `status_info` fills the name only while the daemon can read the node or meshd.toml;
-  // the in-process status (Android) may leave it out.
   status.set(running({ state: "removed", name: null }));
   members.set([]);
   await mount();

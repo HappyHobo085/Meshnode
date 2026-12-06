@@ -37,7 +37,6 @@ fn map_error(e: AdminError) -> UiError {
     match e {
         AdminError::NotRunning => UiError::new(UiErrorCode::DaemonUnreachable, e.to_string()),
         AdminError::Busy => UiError::new(UiErrorCode::Busy, e.to_string()),
-        // A daemon in shutdown: on desktop it is going away, not a stopped node.
         AdminError::Daemon {
             code: ErrorCode::NotRunning,
             message,
@@ -54,7 +53,6 @@ impl AdminTransport for PipeTransport {
         let mut client = self.connect().await?;
         match client.request(req).await {
             Ok(resp) => Ok(resp),
-            // The daemon went away between connect and reply.
             Err(AdminError::Io(e)) => {
                 Err(UiError::new(UiErrorCode::DaemonUnreachable, e.to_string()))
             }
@@ -95,7 +93,6 @@ impl AdminTransport for PipeTransport {
                 }
             }
         };
-        // Dropping an unfinished stream leaves the connection unusable: drop it too.
         drop(client);
         result
     }
@@ -122,7 +119,6 @@ impl AdminTransport for PipeTransport {
             })
             .await
             .map_err(map_error)?;
-        // The last value always arrives, even if the channel was full above.
         if done == total {
             let _ = progress.send(total).await;
         }
@@ -136,14 +132,11 @@ mod tests {
 
     #[test]
     fn a_stopping_daemon_is_unreachable() {
-        // A daemon in shutdown answers NotRunning "meshd is stopping": on desktop that is
-        // a daemon going away (the banner and relocation), not a stopped node.
         let e = map_error(AdminError::Daemon {
             code: ErrorCode::NotRunning,
             message: DAEMON_STOPPING.into(),
         });
         assert_eq!(e.code, UiErrorCode::DaemonUnreachable);
-        // A daemon whose node is not running (e.g. not initialised) still says so.
         let e = map_error(AdminError::Daemon {
             code: ErrorCode::NotRunning,
             message: "the node is not running".into(),

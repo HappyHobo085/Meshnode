@@ -56,7 +56,6 @@ impl From<AdminError> for CliError {
                 code: 3,
                 message: e.to_string(),
             },
-            // The daemon's own words, verbatim.
             AdminError::Daemon { code, message } => error_answer(code, message),
             e => CliError::failed(e.to_string()),
         }
@@ -79,7 +78,6 @@ const DECLARE_FRESH_RISK: &str = concat!(
 );
 
 pub async fn run(cli: Cli) -> Result<(), CliError> {
-    // An explicitly chosen data directory (`--data`, else `MESHD_DATA`), if any.
     let requested = cli.data.clone().or_else(|| {
         std::env::var_os(meshd::paths::DATA_ENV)
             .filter(|d| !d.is_empty())
@@ -169,8 +167,6 @@ pub async fn run(cli: Cli) -> Result<(), CliError> {
             Ok(())
         }
         Command::Purge { name, yes } => {
-            // Fail on an unreachable daemon before asking anything; the connection is not
-            // held across the prompt.
             drop(connect(&data).await?);
             if !yes
                 && !confirm(&format!(
@@ -320,7 +316,6 @@ fn service_status_json(status: meshd::service::ServiceStatus, data_dir: Option<&
     serde_json::to_string(&line).expect("serialisable")
 }
 
-// --- talking to the daemon ---------------------------------------------------------------
 
 /// No daemon answers and its last start was refused (`start-error.txt`): say why.
 fn not_running_reason(e: CliError, data: &Path) -> CliError {
@@ -397,7 +392,6 @@ fn show_manifest(r: AdminResponse) -> Result<(), CliError> {
     }
 }
 
-// --- init, join, reset-identity ------------------------------------------------------------
 
 async fn init(data: &Path, name: String, ticket: Option<String>) -> Result<(), CliError> {
     match AdminClient::connect(&endpoint_for(data)).await {
@@ -430,7 +424,6 @@ async fn reset_identity(data: &Path, yes: bool) -> Result<(), CliError> {
         Err(AdminError::NotRunning) => false,
         Err(e) => return Err(e.into()),
     };
-    // The connection above is closed: it is not held across the prompt.
     if !through_daemon {
         return local::reset_identity(data, yes).await;
     }
@@ -455,7 +448,6 @@ pub fn confirm(question: &str) -> bool {
     }
 }
 
-// --- invite --------------------------------------------------------------------------------
 
 async fn invite(data: &Path, client: bool, ttl: u32) -> Result<(), CliError> {
     let role = if client { Role::Client } else { Role::Host };
@@ -478,7 +470,6 @@ async fn invite(data: &Path, client: bool, ttl: u32) -> Result<(), CliError> {
     Ok(())
 }
 
-// --- members and nodes by prefix -------------------------------------------------------------
 
 /// The one member whose id (lowercase hex) starts with `prefix`.
 pub fn resolve_member(members: &[MemberInfoView], prefix: &str) -> Result<NodeId, String> {
@@ -530,7 +521,6 @@ fn limits_of(args: &LimitArgs, base: Limits) -> Limits {
     }
 }
 
-// --- deploy --------------------------------------------------------------------------------
 
 async fn deploy(data: &Path, d: Deploy) -> Result<(), CliError> {
     match d {
@@ -632,7 +622,6 @@ fn walk(
             continue;
         };
         let rel = format!("{prefix}{name}");
-        // `file_type` does not follow symbolic links.
         let ty = entry.file_type().map_err(|e| read_err(&path, e))?;
         if ty.is_symlink() {
             warn(format!("skipping symlink {rel}"));
@@ -648,7 +637,6 @@ fn walk(
     Ok(())
 }
 
-// --- logs ----------------------------------------------------------------------------------
 
 async fn logs(data: &Path, lines: u32, follow: bool) -> Result<(), CliError> {
     let mut client = connect(data).await?;
@@ -671,7 +659,6 @@ async fn logs(data: &Path, lines: u32, follow: bool) -> Result<(), CliError> {
     }
 }
 
-// --- probe ---------------------------------------------------------------------------------
 
 async fn probe(
     data: &Path,
@@ -809,7 +796,6 @@ mod tests {
         let err = resolve_member(&members, "ab").unwrap_err();
         assert!(err.contains("ambiguous"), "{err}");
         assert!(err.contains("pc") && err.contains("laptop"), "{err}");
-        // A longer prefix is unique, in any case.
         assert_eq!(resolve_member(&members, "AB02").unwrap(), members[1].id);
         assert!(
             resolve_member(&members, "cd")

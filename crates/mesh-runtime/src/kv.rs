@@ -159,7 +159,6 @@ mod mem {
         ) -> Result<(), KvError> {
             self.check_write(value.as_deref())?;
             self.with(|i| {
-                // A later write with an equal order wins, as a later HLC would.
                 let loses = i
                     .registers
                     .get(key)
@@ -193,9 +192,6 @@ mod mem {
             limit: u32,
         ) -> Result<Vec<String>, KvError> {
             self.check()?;
-            // Start at the prefix (or past `start_after`, whichever is later) and stop at the
-            // first key outside it, as the real store's range scan does, so a listing costs
-            // what it returns rather than the whole store.
             let lower = match start_after {
                 Some(after) if after >= prefix => Bound::Excluded(after.to_string()),
                 _ => Bound::Included(prefix.to_string()),

@@ -35,11 +35,6 @@ impl Strategy {
     }
 
     fn deserialize(self, engine: &Engine, path: &Path) -> wasmtime::Result<Component> {
-        // SAFETY: wasmtime requires the bytes to come from `Component::serialize` of a
-        // compatible engine. The cache directory is node-private and only this module
-        // writes it (atomically, under a key that includes the engine's compatibility
-        // hash), so entries are trusted. For `Mmap` the file must also not change while
-        // mapped: entries are only ever replaced by rename, never written in place.
         unsafe {
             match self {
                 Strategy::Mmap => Component::deserialize_file(engine, path),
@@ -82,7 +77,6 @@ impl Cache {
             let (CodeCache::Mmap(dir) | CodeCache::Read(dir)) = config else {
                 unreachable!("a strategy implies a directory")
             };
-            // `precompile_compatibility_hash` only offers `impl Hash`, so feed it to blake3.
             let mut h = Blake3Hasher(blake3::Hasher::new());
             engine.precompile_compatibility_hash().hash(&mut h);
             Store {

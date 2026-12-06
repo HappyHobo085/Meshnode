@@ -481,7 +481,6 @@ where
 
 impl Session {
     fn lock(&self) -> MutexGuard<'_, State> {
-        // The state stays consistent across a panic in another holder (plain flag writes).
         self.st.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -536,8 +535,6 @@ impl Session {
             }
             let hello_epoch = st.round.hello_epoch;
             st.round = Round::default();
-            // The round changed the peer's freshness (an Empty peer is empty no more): until
-            // its next Hello say, it is unknown, so a stale store does not serve it live.
             let peer_fresh = st.peer_freshness.take();
             let stale_applied = st.stale_applied.take();
             (
@@ -552,10 +549,6 @@ impl Session {
         self.ctx.pulls.wait_record_hold().await;
         let pulls = self.ctx.pulls.clone();
         self.call(move |s| {
-            // A round whose Hello went out before a reset (re-bootstrap) describes the store
-            // that was reset: record nothing from it, and drop its stale-op taint. Checked
-            // under `decide`, which the reset holds together with `begin_epoch`, so a reset
-            // cannot slip in between this check and the write (ruling R9).
             let _decide = pulls.decide();
             if hello_epoch != pulls.current() {
                 return Ok(());
@@ -595,8 +588,6 @@ impl Session {
             if let Some(hook) = &self.ctx.incoming {
                 hook.traffic();
             }
-            // Android rule (master §10.2): traffic after a long silence starts a round,
-            // unless the peer is starting one itself.
             if after_silence && !is_hello {
                 self.request_start(Start::Silence);
             }
@@ -623,7 +614,6 @@ impl Session {
             }
             SyncMsg::Advertise { vv } => {
                 let mut st = self.lock();
-                // Before the peer's Hello its scope and role are unchecked (ruling A1).
                 if st.peer_scope.is_none() {
                     return Err(SessionEnd::Protocol("Advertise before Hello".into()));
                 }
@@ -651,10 +641,6 @@ impl Session {
                     (st.advertised.get(&origin), st.peer_partial(), st.told_epoch)
                 };
                 if told_epoch != self.ctx.pulls.current() {
-                    // This store was reset (re-bootstrap) after our latest Hello: the peer
-                    // diffs against what we held before, so its marker may cover only the
-                    // top of a range the reset deleted. Applying it would skip those ops for
-                    // good; end the session so the next one starts with a fresh Hello.
                     debug!(
                         peer = %self.ctx.peer.short(),
                         "marker against a Hello from before a reset; restarting the session"
@@ -664,9 +650,6 @@ impl Session {
                 let (scope, fresh) = self.peer_view();
                 self.check_rebuild_source(scope.as_ref(), fresh)?;
                 if partial {
-                    // Sub-spec 8a §3: from a Partial peer a marker may mean "filtered", not
-                    // "compacted"; the gap waits in `pending` for a Full peer. `known` is
-                    // not raised either (the scoped diff we serve covers it anyway).
                     debug!(
                         peer = %self.ctx.peer.short(),
                         origin = %origin.short(),
@@ -679,9 +662,6 @@ impl Session {
                 let first = self.lock().first_hello_epoch;
                 let applied = self
                     .call(move |s| {
-                        // Atomic with a reset, which holds `decide` from `reset_to_empty`
-                        // through `begin_epoch`: a marker against our pre-reset `Hello` never
-                        // lands in the emptied store (ruling R10).
                         let _decide = pulls.decide();
                         if first.is_some_and(|e| e != pulls.current()) {
                             return Ok(false);
@@ -706,8 +686,6 @@ impl Session {
                         return Ok(());
                     }
                     st.round.done_received = true;
-                    // A Full peer sent all it holds beyond our Hello of this round.
-                    // Only a Fresh one counts: a stale peer's data must not rebuild a store.
                     if st.round.hello_sent
                         && !st.peer_partial()
                         && st.peer_freshness == Some(Freshness::Fresh)
@@ -772,11 +750,8 @@ impl Session {
                 let _decide = pulls.decide();
                 let is_paused = paused.load(Ordering::SeqCst);
                 if is_paused && pulls.rebuilding.load(Ordering::SeqCst) {
-                    // The store is being rebuilt: these peers are its sources.
                     return Ok(false);
                 }
-                // A client re-invited as a host: listed as both (as in `check_scope`), and
-                // an effective member (as in the driver's `upgrade_due`).
                 let upgrade = !is_paused
                     && s.scope() != Scope::Full
                     && acc.role_of(s, &me)? == Some(Role::Host)
@@ -784,7 +759,6 @@ impl Session {
                     && !is_removed(s, &me)?;
                 let reset = upgrade || s.is_stale()?;
                 if reset {
-                    // A reset must not serve (spec §7); the re-bootstrap clears this.
                     paused.store(true, Ordering::SeqCst);
                 }
                 Ok(reset)
@@ -856,15 +830,12 @@ impl Session {
         self.ctx.signout.peer_hello(&self.ctx.me, &vv);
         let mut st = self.lock();
         if st.round.awaiting_reply {
-            // The reply to our start, or the peer's start crossing ours: either way it
-            // pairs with our Hello and is not answered (spec §6.3 step 2).
             let r = &mut st.round;
             r.awaiting_reply = false;
             r.hello_received = true;
             r.done_sent = false;
             r.done_received = false;
         } else {
-            // The peer starts a round (possibly over the current one): reply exactly once.
             st.round = Round {
                 hello_due: true,
                 hello_received: true,
@@ -889,8 +860,6 @@ impl Session {
                 ops.len()
             )));
         }
-        // A single op may exceed the byte budget (it gets its own batch); the frame cap
-        // still bounds it.
         if ops.len() > 1 {
             let bytes: usize = ops.iter().map(|o| mesh_proto::encode(o).len()).sum();
             if bytes > MAX_BATCH_BYTES {
@@ -899,9 +868,6 @@ impl Session {
                 )));
             }
         }
-        // The peer holds these ops: raise `known` before applying them, so the writer never
-        // diffs against a `known` that lacks them and echoes them back. A failed apply ends
-        // the session, and the next session starts from the peer's Hello.
         {
             let mut st = self.lock();
             for o in &ops {
@@ -997,15 +963,8 @@ impl Session {
             due
         };
         if send_hello {
-            // Spec §7 / ruling C1: a stale (or re-bootstrapping) node says so; whether it
-            // syncs is decided on the peer's `Hello` (`check_stale`).
-            // The epoch is read before the vector: a reset in between leaves this Hello
-            // with an older epoch (conservative), never a pre-reset vector with a new one.
             let epoch = self.ctx.pulls.current();
             let paused = self.paused();
-            // A role upgrade's rebuild asks for everything (sub-spec 8a §3). Read after the
-            // epoch: the flag is set before the reset's `begin_epoch`, so a Hello that can
-            // earn the new epoch's pull credit always announced `Full`.
             let full = self.ctx.pulls.rebuild_full();
             let (vv, scope, freshness) = self
                 .call(move |s| {
@@ -1034,10 +993,6 @@ impl Session {
         if self.paused() || !self.lock().live {
             return Ok(());
         }
-        // Serving resumed (a re-bootstrap is done) under a Hello that announced `Stale`,
-        // sent while paused or before the reset (an older epoch): the peer would take what
-        // we send as stale data (C1e taint). Restart the session, so the next Hello
-        // announces what this store is now.
         let stale_hello = {
             let st = self.lock();
             st.told_paused || st.told_epoch != self.ctx.pulls.current()
@@ -1049,10 +1004,6 @@ impl Session {
             );
             return Err(SessionEnd::Closed);
         }
-        // A stale store never serves a Fresh Full peer (spec §7, C1c): it would hand on what
-        // the other replicas may have GC'd the tombstones of; the peer's `Hello` makes it
-        // re-bootstrap instead. A Full peer whose freshness is unknown (forgotten when a
-        // round completes, as it may have changed) counts as Fresh until its next `Hello`.
         let gated = {
             let st = self.lock();
             !st.peer_partial()
@@ -1069,7 +1020,6 @@ impl Session {
         };
         let send_done = {
             let mut st = self.lock();
-            // `known` was reset by a Hello after the flush: the next pass re-diffs first.
             let ready = st.hello_gen == gen_flushed
                 && st.round.hello_received
                 && st.round.hello_sent
@@ -1097,8 +1047,6 @@ impl Session {
             }
             let (known, gen_now, scope) = {
                 let st = self.lock();
-                // `live` (checked by the caller) implies a Hello, so the scope is known;
-                // were it not, serving less is the safe side.
                 let scope = st.peer_scope.clone().unwrap_or_else(Scope::client);
                 (st.known.clone(), st.hello_gen, scope)
             };
@@ -1114,8 +1062,6 @@ impl Session {
                     SyncItem::Op(op) => ops.push(op),
                     SyncItem::Covered { origin, upto } => {
                         self.send_ops(w, std::mem::take(&mut ops)).await?;
-                        // Ruling I3: the peer ignores a marker above what we announced, so
-                        // in live mode (a write since our Hello) announce more first.
                         if upto > self.lock().told.get(&origin) {
                             let vv = self.call(|s| s.version_vector()).await?;
                             self.send(w, &SyncMsg::Advertise { vv: vv.clone() }).await?;

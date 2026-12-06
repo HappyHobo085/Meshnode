@@ -59,7 +59,6 @@ async fn create_then_invite_join() {
     let (a, _) = founder(da.path()).await;
     let ticket = a.invite(Role::Host, TTL).await.unwrap();
     assert_eq!(ticket.mesh, a.mesh());
-    // The text form round-trips (what a QR code / paste carries).
     assert_eq!(InviteTicket::from_text(&ticket.to_text()).unwrap(), ticket);
 
     let (cfg, _) = test_cfg(db.path(), "b");
@@ -150,7 +149,6 @@ async fn failed_start_after_accept_leaves_dir_retryable() {
     let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (a, _) = founder(da.path()).await;
     let ticket = a.invite(Role::Host, TTL).await.unwrap();
-    // A directory where the store file goes: the join is accepted but the node cannot start.
     std::fs::create_dir(db.path().join("store.redb")).unwrap();
     assert!(join(db.path(), "b", &ticket).await.is_err());
     assert!(
@@ -221,14 +219,12 @@ async fn retry_after_inviter_crash_before_redeemed() {
     let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (a, _) = founder(da.path()).await;
     let ticket = a.invite(Role::Host, TTL).await.unwrap();
-    // The joiner's identity is its node.key, which exists before it joins.
     let b_id = mesh_proto::NodeId(
         mesh_core::local::load_or_create_key(db.path())
             .unwrap()
             .verifying_key()
             .to_bytes(),
     );
-    // The inviter wrote members + consumed, then crashed before `redeemed_by`.
     a.store()
         .set_add(
             MESH_NS,

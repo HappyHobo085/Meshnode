@@ -123,7 +123,6 @@ async fn blob_gc_after_24h_unreferenced_keeps_referenced() {
     let v2 = t.deploy("web", "echo", 2).await;
     assert_ne!(v1, v2);
 
-    // A static site: its root and children stay.
     let site = tempfile::tempdir().unwrap();
     write_site(site.path());
     let m = t
@@ -142,7 +141,6 @@ async fn blob_gc_after_24h_unreferenced_keeps_referenced() {
         .unwrap();
     assert_eq!(children.len(), 2);
 
-    // Deployed but not placed here: kept so others can fetch it.
     let m = t
         .svc
         .deploy_wasm("faraway", Bytes::from(fixture("outbound")), elsewhere())
@@ -174,15 +172,14 @@ async fn rereferencing_before_24h_clears_the_entry() {
     let t = one(None).await;
     let v1 = t.deploy("web", "counter", 1).await;
     t.deploy("web", "echo", 2).await;
-    t.svc.gc_now().await.unwrap(); // v1 first unreferenced at t0
+    t.svc.gc_now().await.unwrap();
 
     t.clock.advance(HOUR_MS);
-    t.deploy("web", "counter", 3).await; // v1 referenced again
-    t.svc.gc_now().await.unwrap(); // clears the entry
-    t.deploy("web", "echo", 4).await; // unreferenced again
-    t.svc.gc_now().await.unwrap(); // a fresh entry at t0 + 1 h
+    t.deploy("web", "counter", 3).await;
+    t.svc.gc_now().await.unwrap();
+    t.deploy("web", "echo", 4).await;
+    t.svc.gc_now().await.unwrap();
 
-    // 24.5 h after the first record, 23.5 h after the fresh one.
     t.clock.advance(23 * HOUR_MS + HOUR_MS / 2);
     t.svc.gc_now().await.unwrap();
     assert!(t.pinned(v1).await, "the old entry was cleared");
@@ -200,7 +197,7 @@ async fn corrupt_gc_file_starts_fresh() {
     t.deploy("web", "echo", 2).await;
     std::fs::create_dir_all(t.gc_file().parent().unwrap()).unwrap();
     std::fs::write(t.gc_file(), b"{not json").unwrap();
-    t.svc.gc_now().await.unwrap(); // starts fresh: v1 recorded now
+    t.svc.gc_now().await.unwrap();
     assert!(t.gc_file().exists());
     t.clock.advance(23 * HOUR_MS);
     t.svc.gc_now().await.unwrap();
@@ -216,7 +213,6 @@ async fn hourly_task_removes_without_gc_now() {
     let t = one(Some(Duration::from_millis(100))).await;
     let v1 = t.deploy("web", "counter", 1).await;
     t.deploy("web", "echo", 2).await;
-    // Let the task record v1, then jump past 24 h.
     let recorded = v1.to_hex().to_string();
     wait_until("v1 recorded in gc.json", T, || {
         std::fs::read_to_string(t.gc_file()).is_ok_and(|s| s.contains(&recorded))
@@ -253,7 +249,6 @@ async fn gc_does_not_remove_blob_redeployed_at_the_boundary() {
             r = &mut gc => panic!("pass ended before the hold: {r:?}"),
             () = t.svc.gc_held() => {}
         }
-        // The redeploy of v1's bytes waits for the pass instead of racing its removal.
         let redeploy = t.svc.deploy_wasm(
             "web",
             Bytes::from(fixture("counter")),
@@ -292,7 +287,6 @@ async fn gc_rechecks_manifests_before_removing() {
             r = &mut gc => panic!("pass ended before the hold: {r:?}"),
             () = t.svc.gc_held() => {}
         }
-        // A manifest for v1 arrives (as if replicated from another node) while the pass waits.
         let m = ServiceManifest {
             name: "other".into(),
             kind: ServiceKind::Wasm {
@@ -330,7 +324,7 @@ async fn gc_removes_many_blobs_in_one_sweep() {
         old.push(t.deploy("web", fixture_name, version as u64 + 1).await);
     }
     let current = t.deploy("web", "spin", 4).await;
-    t.svc.gc_now().await.unwrap(); // records the three old modules
+    t.svc.gc_now().await.unwrap();
 
     t.clock.advance(25 * HOUR_MS);
     let start = std::time::Instant::now();
@@ -412,7 +406,6 @@ async fn local_sweep_deletes_expired() {
     assert_eq!(local_rows(&t, "web").await, 2, "nothing expired yet");
 
     t.clock.advance(HOUR_MS);
-    // Invisible as soon as it expires, deleted by the next GC pass.
     assert_eq!(kv.local_get("short").await.unwrap(), None);
     assert_eq!(local_rows(&t, "web").await, 2);
     t.svc.gc_now().await.unwrap();
@@ -452,7 +445,6 @@ async fn local_purge_unreachable() {
         .unwrap()
         .unwrap();
 
-    // The GC pass deletes the old generation's entries, and only those.
     assert_eq!(local_rows(&t, &ns0).await, 1);
     t.svc.gc_now().await.unwrap();
     assert_eq!(local_rows(&t, &ns0).await, 0);

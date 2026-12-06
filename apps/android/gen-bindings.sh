@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# Regenerates the UniFFI Kotlin bindings of mesh-ffi (package net.meshnode.ffi) into
-# src-tauri/gen/android/app/src/main/java/net/meshnode/ffi/, from an UNSTRIPPED
-# libmeshnode_app.so (the bindings are read from the library's UniFFI metadata, which a
-# stripped release library has lost).
-#
-# Usage: apps/android/gen-bindings.sh [path/to/libmeshnode_app.so]
-#
-# Without an argument it uses the debug arm64 library of the last
-# `cargo tauri android build --debug` (in $CARGO_TARGET_DIR, else the default target dir),
-# and builds it with cargo-ndk if it is missing (needs ANDROID_NDK_HOME or NDK_HOME).
-#
-# The generator is mesh-ffi's `uniffi-bindgen` binary, run from the root workspace so that
-# crates/mesh-ffi/uniffi.toml applies (package net.meshnode.ffi, cdylib meshnode_app).
-# Re-run it whenever mesh-ffi's exported interface changes, and commit the result.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,8 +18,6 @@ if [ ! -f "$lib" ]; then
     cargo ndk -t arm64-v8a build --manifest-path "$manifest" --lib
 fi
 
-# ktlint formats the output when it is installed; otherwise keep it unformatted.
-# UNIFFI_NO_FORMAT=1 forces unformatted output (CI, so a ktlint on the runner cannot cause drift).
 format=(--no-format)
 if [ "${UNIFFI_NO_FORMAT:-}" != 1 ] && command -v ktlint >/dev/null 2>&1; then
     format=()

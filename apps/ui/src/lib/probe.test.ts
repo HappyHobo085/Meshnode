@@ -7,7 +7,6 @@ it("percentile_nearest_rank_cases", () => {
   expect(percentile(tens, 95)).toBe(190);
   expect(percentile(tens, 100)).toBe(200);
   expect(percentile(tens, 0)).toBe(10);
-  // Order of the input doesn't matter.
   expect(percentile([...tens].reverse(), 50)).toBe(100);
   expect(percentile([7], 95)).toBe(7);
   expect(percentile([], 50)).toBeNull();

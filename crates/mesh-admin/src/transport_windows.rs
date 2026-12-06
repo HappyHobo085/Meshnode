@@ -51,7 +51,6 @@ impl Listener {
         let sddl = pipe_sddl(&current_user_sid()?, access)?;
         let sd = SecurityDescriptor::from_sddl(&sddl)?;
         let first = create(name, &sd, true).map_err(|e| {
-            // `first_pipe_instance` fails with access denied when the pipe already exists.
             if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
                 AdminError::InUse(name.to_string())
             } else {
@@ -88,8 +87,6 @@ fn create(name: &str, sd: &SecurityDescriptor, first: bool) -> io::Result<NamedP
     };
     let mut opts = ServerOptions::new();
     opts.first_pipe_instance(first).reject_remote_clients(true);
-    // SAFETY: `attrs` is a valid SECURITY_ATTRIBUTES for the duration of the call, and its
-    // descriptor is owned by `sd`, which outlives it.
     unsafe {
         opts.create_with_security_attributes_raw(
             name,
@@ -147,17 +144,14 @@ fn server_account(pipe: HANDLE) -> io::Result<String> {
 
 fn server_process_sid(pipe: HANDLE) -> io::Result<String> {
     let mut pid = 0u32;
-    // SAFETY: `pipe` is a valid pipe handle; `pid` is a valid out pointer.
     if unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: plain call; a null handle reports failure.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
         return Err(io::Error::last_os_error());
     }
     let sid = token_user_sid(process);
-    // SAFETY: opened above, closed once.
     unsafe { CloseHandle(process) };
     sid
 }
@@ -165,7 +159,6 @@ fn server_process_sid(pipe: HANDLE) -> io::Result<String> {
 fn pipe_owner_sid(pipe: HANDLE) -> io::Result<String> {
     let mut owner: PSID = std::ptr::null_mut();
     let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    // SAFETY: a valid handle; `owner` points into `sd`, which is freed below.
     let r = unsafe {
         GetSecurityInfo(
             pipe,
@@ -182,7 +175,6 @@ fn pipe_owner_sid(pipe: HANDLE) -> io::Result<String> {
         return Err(io::Error::from_raw_os_error(r as i32));
     }
     let sid = sid_string(owner);
-    // SAFETY: LocalAlloc'ed by GetSecurityInfo, freed once.
     unsafe { LocalFree(sd) };
     sid
 }
@@ -225,16 +217,13 @@ fn valid_account_sid(s: &str) -> bool {
 /// `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
 struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
 
-// SAFETY: the descriptor is never modified after creation; the OS only reads it.
 unsafe impl Send for SecurityDescriptor {}
-// SAFETY: as above.
 unsafe impl Sync for SecurityDescriptor {}
 
 impl SecurityDescriptor {
     fn from_sddl(sddl: &str) -> io::Result<SecurityDescriptor> {
         let w = wide(sddl);
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: `w` is NUL-terminated; `sd` is a valid out pointer; the size is optional.
         let ok = unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 w.as_ptr(),
@@ -252,7 +241,6 @@ impl SecurityDescriptor {
 
 impl Drop for SecurityDescriptor {
     fn drop(&mut self) {
-        // SAFETY: allocated with LocalAlloc by the conversion above, freed once.
         unsafe { LocalFree(self.0) };
     }
 }
@@ -267,55 +255,43 @@ fn wide(s: &str) -> Vec<u16> {
 /// `p` must be such a string, not used afterwards.
 unsafe fn take_local_wide(p: *mut u16) -> String {
     let mut len = 0;
-    // SAFETY: the caller guarantees NUL termination.
     while unsafe { *p.add(len) } != 0 {
         len += 1;
     }
-    // SAFETY: `len` u16s were just read.
     let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, len) });
-    // SAFETY: allocated with LocalAlloc, freed once.
     unsafe { LocalFree(p.cast()) };
     s
 }
 
 /// The string SID of the account this process runs as (S-1-5-19 under LocalService).
 fn current_user_sid() -> io::Result<String> {
-    // SAFETY: the pseudo handle of this process needs no closing.
     token_user_sid(unsafe { GetCurrentProcess() })
 }
 
 /// The user SID of a process's token.
 fn token_user_sid(process: HANDLE) -> io::Result<String> {
     let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: `process` is a valid handle; `token` is a valid out pointer.
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let mut len = 0u32;
-    // SAFETY: a size query with a null buffer; `len` is a valid out pointer.
     unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len) };
-    // `u64` elements keep the buffer aligned for TOKEN_USER.
     let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
-    // SAFETY: `buf` holds at least `len` bytes, aligned for TOKEN_USER.
     let ok =
         unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) };
     let err = io::Error::last_os_error();
-    // SAFETY: opened above, closed once.
     unsafe { CloseHandle(token) };
     if ok == 0 {
         return Err(err);
     }
-    // SAFETY: the call above filled `buf` with a TOKEN_USER whose SID points into `buf`.
     sid_string(unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid })
 }
 
 fn sid_string(sid: PSID) -> io::Result<String> {
     let mut text: *mut u16 = std::ptr::null_mut();
-    // SAFETY: the caller passes a valid SID; `text` is a valid out pointer.
     if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: ConvertSidToStringSidW returned a LocalAlloc'ed NUL-terminated string.
     Ok(unsafe { take_local_wide(text) })
 }
 
@@ -330,7 +306,6 @@ mod tests {
     /// The pipe's DACL as SDDL, read through a client handle.
     fn dacl_of(client: &tokio::net::windows::named_pipe::NamedPipeClient) -> String {
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: a valid handle; only the descriptor out pointer is requested.
         let r = unsafe {
             GetSecurityInfo(
                 client.as_raw_handle(),
@@ -345,7 +320,6 @@ mod tests {
         };
         assert_eq!(r, ERROR_SUCCESS);
         let mut text: *mut u16 = std::ptr::null_mut();
-        // SAFETY: `sd` came from GetSecurityInfo; `text` is a valid out pointer.
         let ok = unsafe {
             ConvertSecurityDescriptorToStringSecurityDescriptorW(
                 sd,
@@ -356,9 +330,7 @@ mod tests {
             )
         };
         assert_ne!(ok, 0);
-        // SAFETY: `sd` was LocalAlloc'ed by GetSecurityInfo.
         unsafe { LocalFree(sd) };
-        // SAFETY: a LocalAlloc'ed NUL-terminated string.
         unsafe { take_local_wide(text) }
     }
 
@@ -382,7 +354,6 @@ mod tests {
     async fn pipe_dacl_grants_daemon_admins_and_recorded_user_only() {
         let own = current_user_sid().unwrap();
         assert!(valid_sid(&own), "{own}");
-        // A made-up account SID stands in for the recorded user.
         let name = pipe_name("dacl");
         let mut l = Listener::bind(
             &name,
@@ -405,7 +376,6 @@ mod tests {
             !dacl.contains(";;;WD)") && !dacl.contains(";;;AN)"),
             "{dacl}"
         );
-        // The instance created after an accept carries the same DACL.
         let _served = l.accept().await.unwrap();
         let second = ClientOptions::new().open(&name).unwrap();
         assert_eq!(dacl_of(&second), dacl);

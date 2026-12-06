@@ -265,11 +265,8 @@ fn link_world(l: &mut Linker<State>) -> wasmtime::Result<()> {
     wasi::cli::terminal_stderr::add_to_linker::<State, WasiCli>(l, State::cli)?;
     wasi::cli::environment::add_to_linker::<State, WasiCli>(l, State::cli)?;
     wasi::cli::exit::add_to_linker::<State, WasiCli>(l, State::cli)?;
-    // `wasi:http/types` and `wasi:http/outgoing-handler`.
     wasmtime_wasi_http::p2::add_only_http_to_linker_async(l)?;
     store::add_to_linker::<State, HasSelf<State>>(l, |s| s)?;
-    // Linking an interface does not make guests import it: components that use only
-    // `store` still instantiate.
     local::add_to_linker::<State, HasSelf<State>>(l, |s| s)?;
     Ok(())
 }
@@ -413,11 +410,9 @@ mod tests {
         let mut store = store(16);
         let a = memory(&mut store, 9).expect("9 MiB fits under 16");
         let b = memory(&mut store, 1).expect("10 MiB in total fits under 16");
-        // Each memory alone would stay under the cap; together they would not.
         assert!(b.grow(&mut store, u64::from(8 * PAGES_PER_MIB)).is_err());
         assert!(a.grow(&mut store, u64::from(8 * PAGES_PER_MIB)).is_err());
         assert!(memory(&mut store, 7).is_err());
-        // Growth that keeps the total within the cap is granted, up to exactly 16 MiB.
         b.grow(&mut store, u64::from(6 * PAGES_PER_MIB)).unwrap();
         assert_eq!(
             a.size(&store) + b.size(&store),

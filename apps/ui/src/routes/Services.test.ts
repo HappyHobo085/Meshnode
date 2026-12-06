@@ -50,7 +50,6 @@ it("services_lists_hosts_as_monograms_and_sizes", () => {
       name: "notes-api",
       kind: "wasm",
       version: 1,
-      // A host that isn't in `members` (yet) still gets a tile, from its id.
       placedHosts: ["cc33"],
       local: { kind: "notPlaced" },
       dataBytes: 850,
@@ -70,7 +69,6 @@ it("services_lists_hosts_as_monograms_and_sizes", () => {
   expect(blog).toHaveTextContent("v3");
   expect(blog).toHaveTextContent("12 MB");
   expect(blog).toHaveTextContent("Running here");
-  // One monogram per host, in that host's own colour; the names are there as text too.
   const tiles = [...blog.querySelectorAll<HTMLElement>(".mono-tile")];
   expect(tiles.map((t) => t.textContent?.trim())).toEqual(["DE", "PI"]);
   expect(tiles.map((t) => t.style.getPropertyValue("--h"))).toEqual(["30", "250"]);
@@ -80,7 +78,6 @@ it("services_lists_hosts_as_monograms_and_sizes", () => {
   expect(notes).toHaveTextContent("850 B");
   expect(notes).toHaveTextContent("Not on this device");
   const unknown = notes.querySelector<HTMLElement>(".mono-tile")!;
-  // accent hue as in Rust: the id's first two bytes, mod 360 (0xcc33 = 52275 → 75).
   expect(unknown.style.getPropertyValue("--h")).toBe("75");
 });
 
@@ -148,7 +145,6 @@ const TOO_LARGE = {
 it("services_shows_a_deploy_that_failed_after_its_sheet_closed", async () => {
   const { view, done } = await startBlogFromTheList();
   await view.rerender({ deploying: false });
-  // Still going: the list says so.
   expect(await screen.findByRole("status")).toHaveTextContent("Deploying blog, 2.5 MB read");
 
   done.fail(TOO_LARGE);
@@ -158,13 +154,11 @@ it("services_shows_a_deploy_that_failed_after_its_sheet_closed", async () => {
   expect(row).toHaveTextContent("Leave large files out of the site folder.");
   expect(get(toasts)).toEqual([]);
 
-  // The reopened sheet shows it too (and the list row steps aside meanwhile).
   await view.rerender({ deploying: true });
   const inSheet = await screen.findByRole("alert");
   expect(screen.getByRole("dialog")).toContainElement(inSheet);
   expect(inSheet).toHaveTextContent("big.bin");
 
-  // Closed again: the row is back until dismissed.
   await view.rerender({ deploying: false });
   await fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("alert")).toBeNull();
@@ -172,7 +166,6 @@ it("services_shows_a_deploy_that_failed_after_its_sheet_closed", async () => {
 });
 
 it("services_left_mid_deploy_shows_the_result_on_return", async () => {
-  // Failure while the screen is gone (sidebar, tabs or Back unmount it).
   const first = await startBlogFromTheList();
   first.view.unmount();
   first.done.fail(TOO_LARGE);
@@ -182,7 +175,6 @@ it("services_left_mid_deploy_shows_the_result_on_return", async () => {
   await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   back.unmount();
 
-  // Success while the screen is gone: the toast, and nothing left over.
   const second = await startBlogFromTheList();
   second.view.unmount();
   second.done.finish(service({ name: "blog" }));

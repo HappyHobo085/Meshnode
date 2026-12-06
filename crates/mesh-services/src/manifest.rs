@@ -45,7 +45,6 @@ pub(crate) fn split_data_ns(ns: &str) -> Option<(&str, u64)> {
         None => (ns, 0),
         Some((name, text)) => {
             let g: u64 = text.parse().ok()?;
-            // `data_ns` never writes `.0`, leading zeros or a sign.
             if g == 0 || g.to_string() != text {
                 return None;
             }

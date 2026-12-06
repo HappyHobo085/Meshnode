@@ -33,7 +33,6 @@
     LOG_PATH[platform && platform !== "android" ? platform : "desktop-windows"],
   );
 
-  // A daemon answered (started here or elsewhere): this screen is done.
   $effect(() => {
     if ($status !== null && $banner === null) navigate({ name: "home" }, { replace: true });
   });
@@ -72,8 +71,6 @@
     }
   }
 
-  // Each failed status poll (the banner is set again) re-reads it, so a refusal that
-  // happens while this screen is open shows up, and a cleared one goes away.
   $effect(() => {
     if ($banner !== null) void loadStartError();
   });
@@ -163,8 +160,6 @@
     {/if}
   </div>
 
-  <!-- Without access to the installed service, running or installing here would make a second
-       node beside it: only the hint below is shown. -->
   {#if !noAccess}
     <div class="options">
       <div class="option primary">

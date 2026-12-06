@@ -19,7 +19,6 @@ export function defaultDeviceName(
   switch (platform) {
     case "android": {
       const model = /Android [\d.]+; ([^;)]+?)(?: Build\/[^;)]*)?[;)]/.exec(ua)?.[1]?.trim();
-      // "K" is a reduced user agent's placeholder; "wv" marks a WebView, not a model.
       return model && model !== "K" && model !== "wv" ? model : "Android phone";
     }
     case "desktop-windows":

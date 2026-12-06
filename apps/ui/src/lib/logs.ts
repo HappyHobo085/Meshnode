@@ -7,9 +7,6 @@ export const LOG_CAPACITY = 10_000;
 /** Lines of history asked for when the view opens (or resumes). */
 export const LOG_HISTORY = 1000;
 
-// tracing's format: "<timestamp> <LEVEL> <target>: <message>", with the level padded to
-// five characters; or logfmt's "level=info". Only the head of the line is looked at, so a
-// message that mentions "ERROR" later on keeps its own level.
 const TOKEN = /^\S*\s+(TRACE|DEBUG|INFO|WARN|ERROR)\b|^(TRACE|DEBUG|INFO|WARN|ERROR)\b/;
 const LOGFMT = /(?:^|\s)level=(trace|debug|info|warn|error)\b/i;
 

@@ -236,7 +236,6 @@ pub fn spawn_detached(cmd: &(PathBuf, Vec<OsString>), log: &Path) -> io::Result<
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // SAFETY: setsid is async-signal-safe and touches no state of this process.
         unsafe {
             command.pre_exec(|| {
                 if libc::setsid() == -1 {
@@ -313,7 +312,6 @@ pub fn run_elevated(program: &Path, args: &[OsString]) -> Result<(), UiError> {
     let file = wide(program.as_os_str());
     let line = windows_args(args);
     let params = wide(line.as_ref());
-    // SAFETY: SHELLEXECUTEINFOW is plain data; all-zero is its empty state.
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -321,9 +319,7 @@ pub fn run_elevated(program: &Path, args: &[OsString]) -> Result<(), UiError> {
     info.lpFile = file.as_ptr();
     info.lpParameters = params.as_ptr();
     info.nShow = SW_HIDE;
-    // SAFETY: `info` is initialised and its strings outlive the call.
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
-        // SAFETY: no preconditions.
         let code = unsafe { GetLastError() };
         if code == ERROR_CANCELLED {
             return Err(cancelled());
@@ -342,7 +338,6 @@ pub fn run_elevated(program: &Path, args: &[OsString]) -> Result<(), UiError> {
         return Ok(());
     }
     let mut exit = 0u32;
-    // SAFETY: `process` is a process handle we own (SEE_MASK_NOCLOSEPROCESS), closed once.
     let got = unsafe {
         WaitForSingleObject(process, INFINITE);
         let got = GetExitCodeProcess(process, &mut exit);
@@ -380,9 +375,7 @@ pub fn run_elevated(program: &Path, args: &[OsString]) -> Result<(), UiError> {
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     let declined = match program.file_name().and_then(|n| n.to_str()) {
-        // 126: the authentication dialog was dismissed.
         Some("pkexec") => out.status.code() == Some(126),
-        // -128: "User canceled."
         Some("osascript") => stderr.contains("-128"),
         _ => false,
     };
@@ -434,7 +427,6 @@ mod tests {
                 os(&["/opt/My App's/meshd", "service", "install"])
             )
         );
-        // Shell-quoted ('\'' for the quote), then escaped for the AppleScript string.
         assert_eq!(
             install_command_for(Os::Macos, meshd, None),
             (
@@ -453,7 +445,6 @@ mod tests {
                 r#"do shell script "'/usr/local/bin/meshd' service install" with administrator privileges"#
             ])
         );
-        // An explicit data directory goes before the subcommand.
         let data = Path::new("/srv/mesh data");
         assert_eq!(
             install_command_for(Os::Windows, meshd, Some(data)).1,
@@ -476,7 +467,6 @@ mod tests {
                 r#"do shell script "'/opt/My App'\\''s/meshd' --data '/srv/mesh data' service install" with administrator privileges"#
             ])
         );
-        // This platform's command is one of those.
         let here = install_command(meshd, None);
         assert!(here == install_command_for(Os::current(), meshd, None));
     }
@@ -510,12 +500,10 @@ mod tests {
             let err = accept_meshd(&p).expect_err(name);
             assert_eq!(err.code, UiErrorCode::InvalidArgument, "{name}");
         }
-        // A folder named meshd is not the program either.
         let folder = dir.path().join("sub");
         std::fs::create_dir(&folder).unwrap();
         std::fs::create_dir(folder.join(EXE)).unwrap();
         assert!(accept_meshd(&folder.join(EXE)).is_err());
-        // Nor is a file that does not exist.
         assert!(accept_meshd(&dir.path().join("missing").join(EXE)).is_err());
     }
 
@@ -543,7 +531,6 @@ mod tests {
             std::fs::canonicalize(&got).unwrap(),
             std::fs::canonicalize(&real).unwrap()
         );
-        // No `\\?\` prefix: the path is shown to the user and passed to ShellExecute.
         assert!(!got.to_string_lossy().starts_with(r"\\?\"), "{got:?}");
     }
 
@@ -563,7 +550,6 @@ mod tests {
         meshd_file(b.path(), EXE);
         let got = locate_meshd_in(Some(remembered.clone()), Some(b.path()), None).unwrap();
         assert_eq!(got, accept_meshd(&remembered).unwrap());
-        // A remembered file of another name is ignored: the one next to the app is used.
         let other = meshd_file(a.path(), "setup.exe");
         let got = locate_meshd_in(Some(other), Some(b.path()), None).unwrap();
         assert_eq!(got, accept_meshd(&b.path().join(EXE)).unwrap());
@@ -571,7 +557,6 @@ mod tests {
 
     #[test]
     fn locate_meshd_skips_relative_path_entries() {
-        // A relative PATH entry that does hold a meshd (relative to the test's cwd).
         let rel = tempfile::Builder::new()
             .prefix("relpath-test-")
             .tempdir_in(".")
@@ -581,7 +566,6 @@ mod tests {
         assert!(rel_name.is_relative() && rel_name.join(EXE).is_file());
         let path_var = std::env::join_paths([rel_name.clone()]).unwrap();
         assert_eq!(locate_meshd_in(None, None, Some(&path_var)), None);
-        // The same directory given absolutely is found, as an absolute path.
         let abs = std::env::current_dir().unwrap().join(&rel_name);
         let path_var = std::env::join_paths([rel_name, abs.clone()]).unwrap();
         let got = locate_meshd_in(None, None, Some(&path_var)).unwrap();

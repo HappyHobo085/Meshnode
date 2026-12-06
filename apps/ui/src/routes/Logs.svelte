@@ -53,9 +53,6 @@
       version++;
     }
   }
-  // Deliberate side effect: reading `seen` re-arms `changed`. Every view value below reads
-  // it, and the template reads them each flush; keep it that way when refactoring, or a
-  // burst could leave the view one bump behind.
   const seen = $derived.by(() => {
     bumpWaiting = false;
     return version;
@@ -185,7 +182,6 @@
 
   function onLine(text: string) {
     if (replaceOnFirstLine) {
-      // The fresh stream replays the recent history, so the old lines go now.
       replaceOnFirstLine = false;
       buffer.clear();
       lastLevel = "info";
@@ -194,7 +190,6 @@
     const level = levelOf(text) ?? lastLevel;
     lastLevel = level;
     buffer.push({ n: seq++, text, level });
-    // Only the last LOG_CAPACITY lines are kept, so more can't be waiting.
     if (paused) pendingCount = Math.min(pendingCount + 1, LOG_CAPACITY);
     changed();
   }
@@ -224,9 +219,6 @@
 
   onMount(() => {
     connect();
-    // Hidden (window minimised, phone backgrounded): end the follow and its admin
-    // connection; shown again: reconnect as Resume does, the lines kept until the replayed
-    // history arrives.
     const stopWatching = onVisibilityChange({
       hidden() {
         if (stream.kind !== "connecting" && stream.kind !== "live") return;
@@ -269,7 +261,6 @@
     follow = true;
   }
 
-  // While following, keep the newest line in view.
   $effect(() => {
     void slice;
     if (follow && viewport) viewport.scrollTop = viewport.scrollHeight;
@@ -359,7 +350,6 @@
   {/if}
 
   <div class="panel">
-    <!-- A scrollable region must be reachable by keyboard to scroll it (WCAG 2.1.1). -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       class="viewport"
@@ -373,8 +363,6 @@
     >
       <div class="spacer" style:height="{count * ROW}px">
         <div class="rows" style:transform="translateY({from * ROW}px)">
-          <!-- A fixed pool of row elements: new lines and scrolling only repaint their text
-               (see `paint`), as a virtual list should; no per-row reactive state. -->
           {#each pool as slot (slot)}
             <div class="log-row" {@attach row(slot)}></div>
           {/each}
@@ -400,7 +388,6 @@
 </section>
 
 <style>
-  /* A column whose last child, the tail, takes all the height left. */
   .logs {
     display: flex;
     flex-direction: column;
@@ -526,7 +513,6 @@
     color: var(--ink-2);
   }
 
-  /* The tail: one mono column on the surface, a hairline level tick down each row. */
   .panel {
     position: relative;
     flex: 1;
@@ -602,7 +588,6 @@
   .log-row:global([data-level="error"])::before {
     background: var(--danger);
   }
-  /* Marks are created by `paint`, outside Svelte's scoping. */
   .log-row :global(mark) {
     border-radius: 2px;
     background: var(--warn-soft);

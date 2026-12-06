@@ -26,8 +26,6 @@ fn budget_from(total: Option<u64>) -> u32 {
 #[cfg(windows)]
 fn total_ram_bytes() -> Option<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // SAFETY: `MEMORYSTATUSEX` is plain data; zeroed with `dwLength` set is the documented
-    // way to call `GlobalMemoryStatusEx`, which only writes into the struct it is given.
     unsafe {
         let mut status: MEMORYSTATUSEX = std::mem::zeroed();
         status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
@@ -56,8 +54,6 @@ fn parse_meminfo(meminfo: &str) -> Option<u64> {
 fn total_ram_bytes() -> Option<u64> {
     let mut bytes: u64 = 0;
     let mut len = size_of::<u64>();
-    // SAFETY: `hw.memsize` is a 64-bit integer; `bytes` and `len` describe a buffer of
-    // exactly that size, and no new value is set.
     let rc = unsafe {
         libc::sysctlbyname(
             c"hw.memsize".as_ptr(),

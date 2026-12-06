@@ -174,8 +174,6 @@ fn newest_log(dir: &Path) -> io::Result<Option<PathBuf>> {
 fn last_lines(path: &Path, n: usize) -> io::Result<(Vec<String>, u64)> {
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
-    // Read backwards until the buffer holds more than `n` line ends, the whole file, or
-    // [`MAX_TAIL_READ`] bytes.
     let mut buf: Vec<u8> = Vec::new();
     let mut start = len;
     let mut newlines = 0;
@@ -193,7 +191,7 @@ fn last_lines(path: &Path, n: usize) -> io::Result<(Vec<String>, u64)> {
     let end = start + complete as u64;
     let mut lines = split_lines(&buf[..complete]);
     if start > 0 && !lines.is_empty() {
-        lines.remove(0); // may be cut at the front
+        lines.remove(0);
     }
     let skip = lines.len().saturating_sub(n);
     Ok((lines.split_off(skip), end))
@@ -272,7 +270,6 @@ mod tests {
         let (all, _) = last_lines(&cur, 50_000).unwrap();
         assert_eq!(all.len(), 20_000);
         assert!(last_lines(&old, 0).unwrap().0.is_empty());
-        // The partial line completes; nothing more; then the day rolls over.
         std::fs::write(&cur, format!("{text}partial done\n")).unwrap();
         let (f, pos, l) = new_lines(dir.path(), Some(cur.clone()), end).unwrap();
         assert_eq!(

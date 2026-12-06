@@ -82,7 +82,6 @@ fn pair_nodes(dir: &std::path::Path, own_a: u64, own_b: u64) -> (TestNode, TestN
     let a = open(dir, 1, "a.redb");
     let b = open(dir, 2, "b.redb");
     let s = a.store.inner();
-    // The founder starts Fresh, as `Node::create_mesh` makes it (sub-spec 8a C1c).
     s.mark_full_sync(0).unwrap();
     s.set_add(MESH_NS, MEMBERS, &member_bytes(&id(1), Role::Host))
         .unwrap();
@@ -286,7 +285,6 @@ async fn round_exchanges_and_marks_full_sync() {
     assert_eq!(vv(&a), vv(&b));
     assert_eq!(vv(&a).get(&a.id), 300);
     assert_eq!(vv(&a).get(&b.id), 10);
-    // B's Hello carried vv[A] = 0, A's carried vv[B] = 0.
     assert_eq!(a.store.inner().synced_self_seq().unwrap(), Some(0));
     assert_eq!(b.store.inner().synced_self_seq().unwrap(), Some(0));
     assert!(a.store.inner().last_full_sync_ms().unwrap().is_some());
@@ -330,8 +328,6 @@ async fn no_echo_back() {
     a.store.set("app", "from-a", b"1".to_vec()).await.unwrap();
     p.a.h.wake.notify_one();
     assert!(eventually(T, || has(&b, "from-a")).await);
-    // B's store changed: wake B's live push, then send a write of B's own behind it, so
-    // everything B pushes after applying A's op reaches A before B's own key does.
     p.b.h.wake.notify_one();
     b.store.set("app", "from-b", b"2".to_vec()).await.unwrap();
     p.b.h.wake.notify_one();
@@ -369,7 +365,6 @@ async fn covered_above_advertised_ignored() {
     raw.send(&SyncMsg::Covered { origin: x, upto: 7 }).await;
     raw.send(&SyncMsg::Covered { origin: x, upto: 2 }).await;
     raw.send(&SyncMsg::Done).await;
-    // A replies with its Hello, its ops and Done.
     assert!(matches!(raw.recv().await, Some(SyncMsg::Hello { .. })));
     loop {
         match raw.recv().await {
@@ -379,7 +374,6 @@ async fn covered_above_advertised_ignored() {
         }
     }
     next_round(&mut side.h.events).await;
-    // The marker above the advertised 2 was ignored, the one at 2 applied.
     assert_eq!(vv(&a).get(&x), 2);
     assert!(!side.join.is_finished());
     drop(raw);
@@ -408,7 +402,6 @@ async fn oversized_batch_is_protocol_error() {
 async fn two_op_batch_over_1mib_is_protocol_error() {
     let dir = tempfile::tempdir().unwrap();
     let (a, _) = pair_nodes(dir.path(), 3, 0);
-    // Two ops summing just over 1 MiB in a frame still under the frame cap.
     let ops = foreign_ops(dir.path(), 3, &[1_048_000, 600]);
     let sum: usize = ops.iter().map(|o| mesh_proto::encode(o).len()).sum();
     let msg = SyncMsg::Ops { ops };
@@ -455,11 +448,9 @@ async fn max_size_op_replicates() {
 async fn drop_mid_round_does_not_mark_sync() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = pair_nodes(dir.path(), 2000, 0);
-    // The founder starts Fresh; the dropped round must not record anything over that.
     let a_synced = a.store.inner().last_full_sync_ms().unwrap();
     let a_seq = a.store.inner().synced_self_seq().unwrap();
     let (side, mut raw) = run_against_raw(&a, b.id);
-    // B has nothing: it says so and sends Done at once; A's own Done never goes out.
     raw.send(&SyncMsg::Hello {
         mesh: mesh(),
         vv: VersionVector::default(),
@@ -503,7 +494,6 @@ async fn stale_store_ends_session() {
     p.a2b.lock().unwrap().clear();
     p.a.h.cmds.send(SessionCmd::StartRound).await.unwrap();
     assert!(matches!(end_of(p.a).await, SessionEnd::Stale));
-    // A's end closes its pipe; the tap drains and stops.
     timeout(T, p.taps.remove(0)).await.unwrap().unwrap();
     let log = p.a2b.lock().unwrap().clone();
     assert!(
@@ -517,7 +507,6 @@ async fn stale_store_ends_session() {
 async fn paused_serves_nothing_but_applies() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = pair_nodes(dir.path(), 5, 5);
-    // A re-bootstrapping store rebuilds only from a Fresh Full peer (sub-spec 8a C1c).
     b.store.inner().mark_full_sync(0).unwrap();
     let b_synced = b.store.inner().last_full_sync_ms().unwrap();
     let mut p = {
@@ -536,7 +525,6 @@ async fn paused_serves_nothing_but_applies() {
             taps: Vec::new(),
         }
     };
-    // B serves A in full; A applies it but sends nothing back, not even Done.
     assert!(eventually(T, || has(&a, "b4")).await);
     a.store
         .set("app", "while-paused", b"p".to_vec())
@@ -547,8 +535,6 @@ async fn paused_serves_nothing_but_applies() {
     assert!(!has(&b, "a4"));
     assert_eq!(b.store.inner().last_full_sync_ms().unwrap(), b_synced);
 
-    // Serving resumes: the session's Hello announced `Stale` (paused), so A restarts it
-    // (the next one announces A's real freshness) rather than serve under it.
     p.a.h.serve_paused.store(false, Ordering::SeqCst);
     p.a.h.wake.notify_one();
     assert!(matches!(end_of(p.a).await, SessionEnd::Closed));
@@ -567,17 +553,14 @@ async fn message_after_silence_starts_round() {
     next_round(&mut p.a.h.events).await;
     next_round(&mut p.b.h.events).await;
 
-    // Set up the silence: nothing crosses the link for longer than `silence`.
     tokio::time::sleep(Duration::from_millis(600)).await;
     a.store.set("app", "wake-up", b"!".to_vec()).await.unwrap();
     p.a.h.wake.notify_one();
-    // B gets ops after the silence and starts a round itself.
     next_round(&mut p.b.h.events).await;
     next_round(&mut p.a.h.events).await;
     assert_eq!(p.b.h.metrics.rounds_completed.load(Ordering::SeqCst), 2);
 }
 
-// ------------------------------------------------- round-protocol edge cases (raw peer)
 
 /// Fast silence, no interval rounds.
 fn short_silence() -> Timings {
@@ -599,10 +582,8 @@ async fn second_hello_mid_round_gets_one_reply_then_quiet() {
     let (mut side, mut raw) = run_against_raw(&a, id(2));
     raw.send(&Raw::hello(VersionVector::default())).await;
     assert!(matches!(raw.recv().await, Some(SyncMsg::Hello { .. })));
-    // A is mid-round (streaming 300 ops); the peer starts over.
     raw.send(&Raw::hello(VersionVector::default())).await;
     let hellos = raw.hellos_until_done().await;
-    // A's first Done may belong to the first round; read on to the Done after the reply.
     let hellos = if hellos == 0 {
         raw.hellos_until_done().await
     } else {
@@ -626,11 +607,9 @@ async fn ops_after_silence_then_hello_completes_round() {
     raw.send(&SyncMsg::Done).await;
     next_round(&mut side.h.events).await;
 
-    // The Android wake-up: traffic after a silence, then the peer's own round start.
     let_silence_pass().await;
     raw.send(&SyncMsg::Ops { ops: Vec::new() }).await;
     raw.send(&Raw::hello(vv(&a))).await;
-    // Whichever of A's start and the peer's Hello wins, A sends one Hello and a Done.
     assert_eq!(raw.hellos_until_done().await, 1);
     raw.send(&SyncMsg::Done).await;
     next_round(&mut side.h.events).await;
@@ -642,7 +621,6 @@ async fn ops_after_silence_then_hello_completes_round() {
 async fn crossing_hellos_make_one_round() {
     let dir = tempfile::tempdir().unwrap();
     let (a, _) = pair_nodes(dir.path(), 5, 0);
-    // A dials (starts on entry) while the peer starts too, without waiting.
     let (mut side, mut raw) = run_against_raw_with(&a, id(2), quiet(), true);
     raw.send(&Raw::hello(VersionVector::default())).await;
     assert_eq!(raw.hellos_until_done().await, 1);
@@ -657,10 +635,7 @@ async fn silence_restart_while_hello_unanswered_sends_no_second_hello() {
     let dir = tempfile::tempdir().unwrap();
     let (a, _) = pair_nodes(dir.path(), 5, 0);
     let (mut side, mut raw) = run_against_raw_with(&a, id(2), short_silence(), true);
-    // A's start; the peer does not answer yet.
     assert!(matches!(raw.recv().await, Some(SyncMsg::Hello { .. })));
-    // Some earlier traffic, then a silence, then more traffic: a forced start while
-    // A's Hello is unanswered must not put a second Hello in flight.
     raw.send(&SyncMsg::Ops { ops: Vec::new() }).await;
     let_silence_pass().await;
     raw.send(&SyncMsg::Ops { ops: Vec::new() }).await;
@@ -685,11 +660,9 @@ async fn tick_restarts_a_stalled_round() {
         ..quiet()
     };
     let (mut side, mut raw) = run_against_raw_with(&a, id(2), timings, true);
-    // Round 1: the peer answers but never sends Done, so A's round stalls.
     assert!(matches!(raw.recv().await, Some(SyncMsg::Hello { .. })));
     raw.send(&Raw::hello(VersionVector::default())).await;
     assert_eq!(raw.hellos_until_done().await, 0);
-    // After `sync_interval` the tick replaces it with a fresh start.
     assert!(matches!(raw.recv().await, Some(SyncMsg::Hello { .. })));
     raw.send(&Raw::hello(vv(&a))).await;
     raw.send(&SyncMsg::Done).await;

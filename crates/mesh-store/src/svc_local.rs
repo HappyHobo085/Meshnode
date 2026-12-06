@@ -276,7 +276,6 @@ impl<W: WallClock> Store<W> {
             let is_new = t.get(k.as_slice())?.is_none();
             let mut swept = false;
             if is_new && m.count >= LOCAL_MAX_KEYS && m.due != 0 && now >= m.due {
-                // Something may have expired: expired rows do not count, so drop them.
                 let s = sweep(&mut t, &mut c, Some(ns), now)?;
                 self.note_scanned(s.visited);
                 swept = s.changed;
@@ -296,7 +295,6 @@ impl<W: WallClock> Store<W> {
         };
         match refused {
             None => tx.commit()?,
-            // Keep what a sweep did (an exact `due`), so the next refusal is O(1) again.
             Some(true) => tx.commit()?,
             Some(false) => tx.abort()?,
         }

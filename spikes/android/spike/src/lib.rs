@@ -85,7 +85,6 @@ pub async fn wasm_prepare(bytes: &[u8], mode: &str) -> Result<ProxyPre<State>> {
     let ser = compiled.serialize()?;
     log!("[{mode}] serialize: {:?} ({} bytes)", t.elapsed(), ser.len());
     drop(compiled);
-    // In-memory deserialize (NOT deserialize_file/mmap) — the path the spec proposes for Android.
     let t = Instant::now();
     let component = unsafe { Component::deserialize(&engine, &ser)? };
     log!("[{mode}] deserialize(in-memory): {:?}", t.elapsed());
@@ -125,7 +124,6 @@ pub async fn handle(pre: &ProxyPre<State>, path: &str) -> Result<String> {
         pre.engine(),
         State { wasi: WasiCtx::builder().build(), http: WasiHttpCtx::new(), table: ResourceTable::new() },
     );
-    // Generous: epoch ticks are timer-driven and stall while the phone sleeps.
     store.set_epoch_deadline(1000);
     let req = hyper::Request::builder()
         .uri(format!("http://spike.mesh.localhost{path}"))
@@ -234,7 +232,6 @@ pub async fn dial(id: &str, interval: u64, count: Option<u64>, wasm: Option<Arc<
         if count.is_some_and(|c| i >= c) {
             break;
         }
-        // Gap detection: if the tick fired much later than scheduled, the process was frozen (doze/suspend).
         let gap = last_tick.elapsed();
         last_tick = Instant::now();
         if i > 0 && gap > Duration::from_secs(interval + 10) {
@@ -290,7 +287,6 @@ pub async fn dial(id: &str, interval: u64, count: Option<u64>, wasm: Option<Arc<
     Ok(())
 }
 
-// ---------------------------------------------------------------- Android JNI
 
 #[cfg(target_os = "android")]
 mod android {
@@ -318,8 +314,6 @@ mod android {
             log!("start() called again — already running (service restart)");
             return;
         }
-        // REQUIRED FINDING: iroh's DNS resolver + netdev need the Android context (ndk-context),
-        // otherwise a worker thread panics with "android context was not initialized".
         let vm = env.get_java_vm().expect("vm");
         let gref = env.new_global_ref(ctx).expect("global ref");
         unsafe { ndk_context::initialize_android_context(vm.get_java_vm_pointer() as *mut _, gref.as_obj().as_raw() as *mut _) };

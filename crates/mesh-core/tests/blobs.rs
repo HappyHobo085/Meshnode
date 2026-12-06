@@ -53,7 +53,6 @@ async fn blob_add_fetch() {
     assert_eq!(b.blobs().read(hash).await.unwrap(), bytes);
     assert!(a.blobs().is_pinned(hash).await.unwrap());
     assert!(b.blobs().is_pinned(hash).await.unwrap());
-    // Present now: a second fetch is a no-op.
     b.blobs().fetch(hash).await.unwrap();
     a.shutdown().await;
     b.shutdown().await;
@@ -88,7 +87,6 @@ async fn collection_add_fetch_export() {
         std::fs::read(dest.join("a/b.txt")).unwrap(),
         &data(100_000)[..]
     );
-    // A single file added by path is a plain blob and exports to a file.
     let h = a
         .blobs()
         .add_path(&src.path().join("index.html"))
@@ -197,7 +195,6 @@ async fn plain_blob_of_hash_size_is_not_a_collection() {
     let f = out.path().join("f.bin");
     b.blobs().export(hash, &f).await.unwrap();
     assert_eq!(std::fs::read(&f).unwrap(), &bytes[..]);
-    // A missing blob reads as unavailable.
     let r = b.blobs().read(BlobHash::new(b"absent")).await;
     assert!(matches!(r, Err(NodeError::BlobUnavailable)), "{r:?}");
     a.shutdown().await;
@@ -238,7 +235,6 @@ async fn remove_deletes_unpinned_data() {
     let pins = a.blobs().pins().await.unwrap();
     assert_eq!(pins, vec![(keep, BlobKind::Raw)]);
     assert!(a.blobs().has(keep).await.unwrap());
-    // Removing again, or removing something never stored, is Ok.
     timeout(T, a.blobs().remove(gone))
         .await
         .expect("second remove timed out")
@@ -268,7 +264,6 @@ async fn remove_many_deletes_all_in_one_call() {
     }
     assert_eq!(a.blobs().pins().await.unwrap(), vec![(keep, BlobKind::Raw)]);
     assert!(a.blobs().has(keep).await.unwrap());
-    // Nothing to remove is Ok and returns at once.
     a.blobs().remove_many(&[]).await.unwrap();
     a.blobs().remove_many(&[never]).await.unwrap();
     a.shutdown().await;
@@ -320,12 +315,11 @@ async fn remove_during_fetch_collection_keeps_fetched_data() {
     let entries: Vec<(String, Bytes)> = (0..40u8)
         .map(|i| {
             let mut v = data(1 << 20).to_vec();
-            v[0] = i; // distinct children
+            v[0] = i;
             (format!("f{i}.bin"), Bytes::from(v))
         })
         .collect();
     let coll = a.blobs().add_named_for_test(entries).await.unwrap();
-    // Keep B's blob store busy with sweeps while the fetch runs.
     let fetch = {
         let b = b.handle();
         tokio::spawn(async move { b.blobs().fetch_collection(coll).await })

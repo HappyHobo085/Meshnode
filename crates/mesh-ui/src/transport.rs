@@ -102,7 +102,6 @@ impl AdminTransport for InProcessTransport {
         .await
         .map_err(|e| UiError::internal(e.to_string()))??;
         let total: u64 = metas.iter().map(|m| m.size).sum();
-        // The last value always arrives, even if the channel was full above.
         let _ = progress.send(total).await;
         let files = metas.into_iter().zip(datas).collect();
         Ok(self.0.deploy_static(name, opts, files).await)

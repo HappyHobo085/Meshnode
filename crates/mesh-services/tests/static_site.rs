@@ -112,14 +112,12 @@ async fn static_site_index_etag_304_404_traversal_405_redirect() {
     assert_eq!(r.body().as_ref(), b"<h1>docs</h1>");
     assert_ne!(hdr(&r, "etag"), Some(etag.as_str()));
 
-    // A directory without a trailing slash redirects, keeping the query.
     let r = req(s, Method::GET, "/docs", &[]).await;
     assert_eq!(r.status(), 301);
     assert_eq!(hdr(&r, "location"), Some("/docs/"));
     let r = req(s, Method::GET, "/img?v=1&a=b", &[]).await;
     assert_eq!(r.status(), 301);
     assert_eq!(hdr(&r, "location"), Some("/img/?v=1&a=b"));
-    // The target is rebuilt from the normalised path: never protocol-relative.
     let r = req(s, Method::GET, "//docs", &[]).await;
     assert_eq!(r.status(), 301);
     assert_eq!(hdr(&r, "location"), Some("/docs/"));
@@ -128,7 +126,6 @@ async fn static_site_index_etag_304_404_traversal_405_redirect() {
     assert_eq!(hdr(&r, "location"), Some("/we%20ird%25/?q=1"));
     let r = req(s, Method::GET, "/we%20ird%25/x.txt", &[]).await;
     assert_eq!(r.body().as_ref(), b"w");
-    // A directory with no index file is a 404.
     assert_eq!(req(s, Method::GET, "/empty/", &[]).await.status(), 404);
 
     for (path, ct) in [
@@ -145,12 +142,10 @@ async fn static_site_index_etag_304_404_traversal_405_redirect() {
         assert!(hdr(&r, "etag").is_some(), "{path}");
     }
 
-    // Percent-decoding happens once and `//` collapses.
     let r = req(s, Method::GET, "/img//x%2Epng", &[]).await;
     assert_eq!(r.status(), 200);
     assert_eq!(r.body().as_ref(), b"\x89PNG");
 
-    // Conditional requests.
     for inm in [
         etag.clone(),
         "*".to_owned(),
@@ -208,7 +203,6 @@ async fn encoded_traversal_rejected() {
         let r = req(&o.svc, Method::GET, path, &[]).await;
         assert_eq!(r.status(), 400, "{path}");
     }
-    // The method is checked before the path.
     assert_eq!(
         req(&o.svc, Method::POST, "/%2e%2e/x", &[]).await.status(),
         405

@@ -58,7 +58,6 @@ fn launchd_plist_escapes_xml() {
 #[test]
 fn install_without_privileges_refused() {
     if service::is_elevated() {
-        // Never install for real from the automated suite.
         eprintln!("skipped: the test process is elevated");
         return;
     }
@@ -92,7 +91,6 @@ fn install_without_privileges_refused() {
             );
         }
     }
-    // Nothing was created in the data directory.
     assert_eq!(std::fs::read_dir(data.path()).unwrap().count(), 0);
 }
 

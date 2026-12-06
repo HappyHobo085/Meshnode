@@ -69,7 +69,6 @@ fn check_listing_enforces_the_upload_limits_from_the_sizes() {
         .map(|i| meta(&format!("f{i}"), 0))
         .collect();
     invalid(check_listing(many).unwrap_err(), "files");
-    // mesh-admin's path rules (a duplicate path here).
     assert!(check_listing(vec![meta("a", 1), meta("a", 1)]).is_err());
 }
 
@@ -96,9 +95,7 @@ fn read_sized_reads_exactly_the_listed_size_in_chunks() {
     })
     .unwrap();
     assert_eq!(got, data);
-    // No more memory than the file: the buffer is allocated once at its listed size.
     assert_eq!(got.capacity(), 2500);
-    // 3 chunks and one probe for growth.
     assert_eq!(calls.load(Ordering::SeqCst), 4);
     assert_eq!(read_sized("e", 0, 1000, reader(vec![], 0)).unwrap(), b"");
 }

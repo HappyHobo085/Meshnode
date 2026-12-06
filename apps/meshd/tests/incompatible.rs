@@ -80,7 +80,6 @@ fn meshd_run_exits_4_on_incompatible_store() {
     assert_eq!(o.status.code(), Some(4), "stderr: {stderr}");
     assert!(stderr.contains("store schema"), "{stderr}");
 
-    // `meshd status` names the refusal instead of the bare "not running".
     let o = meshd(dir.path(), &["status"])
         .output()
         .expect("run meshd status");

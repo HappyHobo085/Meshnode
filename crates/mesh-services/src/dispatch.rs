@@ -94,14 +94,10 @@ impl Services {
 
     async fn route(&self, name: &str) -> Route {
         let shared = &self.shared;
-        // The store is being rebuilt: its KV data and manifests are incomplete.
         if matches!(shared.node.status(), NodeStatus::Rebootstrapping { .. }) {
             return Route::Refuse(Refusal::Frozen);
         }
         if let Some(active) = shared.active(name) {
-            // A store that is not a full replica (a client re-invited as a host, before its
-            // rebuild as Full; sub-spec 8a §3) lacks the service's data: refused like a
-            // re-bootstrapping one, so a forwarder tries the next host (ruling R9).
             if shared.node.scope() != Scope::Full {
                 return Route::Refuse(Refusal::Frozen);
             }

@@ -105,8 +105,6 @@ pub struct MeshClient {
 
 impl Drop for MeshClient {
     fn drop(&mut self) {
-        // Never shut down: the SDK client's own drop tears it down on the runtime it
-        // started on (this one), whatever thread this runs on (ruling R16).
         if let Some(t) = lock(&self.listener).take() {
             t.abort();
         }

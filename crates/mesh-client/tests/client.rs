@@ -377,7 +377,6 @@ async fn join_and_request_static_site() {
     wait_service(&c, SITE, 1).await;
 
     assert_eq!(fetch(&c, SITE, "/").await, (200, PAGE.into()));
-    // The host's own error answers come back as they are.
     assert_eq!(fetch(&c, SITE, "/missing").await.0, 404);
 
     wait_until("first sync", || c.status().first_sync_done).await;
@@ -387,7 +386,6 @@ async fn join_and_request_static_site() {
     assert_eq!(st.online_hosts, 1);
     assert_eq!(st.mesh.len(), 64);
     assert_eq!(st.id.len(), 64);
-    // Its own record and info (written after the first round) replicate back in time.
     wait_until("client sees its own info", || {
         c.members()
             .iter()
@@ -438,7 +436,6 @@ async fn join_and_request_wasm_fixture() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failover_between_two_hosts() {
-    // A answers the retryable `503 Service not yet replicated`; B serves.
     let hs = hosts(&[Serve::Unattached, Serve::Attached]).await;
     let (a, b) = (hs[0].id(), hs[1].id());
     deploy_counter(&hs[1], Placement::Nodes(vec![a, b])).await;
@@ -481,14 +478,11 @@ async fn request_fails_over_when_host_restarts() {
     assert_eq!(fetch(&c, SITE, "/").await, (200, PAGE.into()));
     assert_eq!(hs[0].served(), 1);
 
-    // A goes down: B serves, whether or not the client has noticed yet.
     hs[0].stop().await;
     let before = hs[1].served();
     assert_eq!(fetch(&c, SITE, "/").await, (200, PAGE.into()));
     assert!(hs[1].served() > before, "B served while A was down");
 
-    // A comes back (answering `503` until its site is ready): every request is served,
-    // and A serves again once it can.
     hs[0].restart().await;
     let deadline = Instant::now() + T;
     loop {
@@ -529,7 +523,6 @@ async fn no_host_when_none_reachable() {
     assert_eq!(fetch(&c, SITE, "/").await.0, 200);
     let mut rx = c.subscribe();
 
-    // An undeployed service has no host.
     let r = c.request("nope", get("/")).await;
     assert!(matches!(r, Err(ClientError::NoHost)), "{r:?}");
 
@@ -541,7 +534,6 @@ async fn no_host_when_none_reachable() {
     assert!(matches!(r, Err(ClientError::NoHost)), "{r:?}");
     assert!(start.elapsed() < limit, "took {:?}", start.elapsed());
 
-    // The host comes back: `Online`, and it serves again.
     hs[0].restart().await;
     wait_event(&mut rx, ClientEvent::Online).await;
     assert!(c.status().online_hosts >= 1);
@@ -569,7 +561,6 @@ async fn criterion5_client_via_remaining_host() {
     wait_service(&c, SITE, 2).await;
     assert_eq!(fetch(&c, SITE, "/").await, (200, PAGE.into()));
 
-    // A (the founder and the client's inviter) shuts down: B serves everything.
     hs[0].stop().await;
     let before = hs[1].served();
     for _ in 0..5 {
@@ -601,7 +592,6 @@ async fn removed_client_gets_removed_event_and_errors() {
     wait_service(&c, SITE, 1).await;
     let mut rx = c.subscribe();
     let me = c.status().id;
-    // The client's own record may reach its replica after the manifest: ask the host.
     wait_until("host sees the client effective", || {
         hs[0]
             .node()
@@ -670,7 +660,6 @@ async fn second_open_same_dir_refused() {
     let r = MeshClient::join_for_test(&dir, &ticket, opts()).await;
     assert!(matches!(r, Err(ClientError::AlreadyOpen)), "{:?}", r.err());
 
-    // Once the first is shut down, the dir opens again.
     c.shutdown().await;
     let c = open(&dir, opts()).await;
     c.shutdown().await;
@@ -694,7 +683,6 @@ async fn host_ticket_refused() {
         );
     }
     assert!(!dir.join("node.key").exists(), "no identity was created");
-    // The directory is still good for a client ticket.
     let c = join(&dir, &hs[0].invite(Role::Client).await, opts()).await;
     c.shutdown().await;
     for h in hs {
@@ -717,7 +705,6 @@ async fn join_into_used_dir_refused() {
         r.err()
     );
 
-    // `open` needs a joined client: not an empty or missing dir, nor a host's.
     let empty = root.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
     let host_dir = hs[0].dir.path().to_path_buf();
@@ -793,9 +780,6 @@ async fn services_follow_deploy_and_remove_after_offline() {
     let mut rx = c.subscribe();
     assert!(c.services().is_empty());
 
-    // `services()` changes only when the client re-reads the manifests, which it does on a
-    // manifest change and then sends `ServicesChanged`: an event after which the site is
-    // listed was sent for the deploy.
     let _site = deploy_site(&hs[0]).await;
     timeout(T, async {
         loop {
@@ -813,7 +797,6 @@ async fn services_follow_deploy_and_remove_after_offline() {
     wait_service(&c, SITE, 1).await;
     c.shutdown().await;
 
-    // Undeployed while the client was off: gone once it has caught up.
     hs[0].svcs().undeploy(SITE).await.unwrap();
     let c = open(&dir, opts()).await;
     wait_until("client sees the undeploy", || {
@@ -841,12 +824,10 @@ async fn oversized_body_gets_local_413() {
         .unwrap();
     let resp = c.request(SITE, big).await.unwrap();
     assert_eq!(resp.status(), 413);
-    // Not a path: a local 400.
     let star = http::Request::options("*").body(Bytes::new()).unwrap();
     let resp = c.request(SITE, star).await.unwrap();
     assert_eq!(resp.status(), 400);
     assert_eq!(c.attempts(), 0, "nothing was forwarded");
-    // 16 MiB exactly is forwarded; the host's answer comes back as it is.
     let max = http::Request::post("/")
         .body(Bytes::from(vec![0u8; 16 * 1024 * 1024]))
         .unwrap();
@@ -861,8 +842,6 @@ async fn oversized_body_gets_local_413() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn request_times_out_when_the_host_never_answers() {
-    // H reads every request and never answers; the counter is placed on H alone, with
-    // the shortest service timeout (each attempt: 100 ms + 5 s).
     let hs = hosts(&[Serve::Attached, Serve::Hang]).await;
     hs[0]
         .svcs()
@@ -894,7 +873,6 @@ async fn request_times_out_when_the_host_never_answers() {
     .await;
     wait_service(&c, COUNTER, 1).await;
 
-    // `request_timeout` bounds the whole call.
     let start = Instant::now();
     let r = c.request(COUNTER, get("/")).await;
     assert!(matches!(r, Err(ClientError::Timeout)), "{r:?}");
@@ -902,7 +880,6 @@ async fn request_times_out_when_the_host_never_answers() {
     assert!(took >= short && took < short * 2, "took {took:?}");
     c.shutdown().await;
 
-    // With room for the attempt, the attempt's own timeout ends it (ruling R11).
     let c = open(&dir, opts()).await;
     wait_service(&c, COUNTER, 1).await;
     let start = Instant::now();
@@ -920,8 +897,6 @@ async fn request_times_out_when_the_host_never_answers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn join_retried_with_the_same_ticket_after_a_lost_reply() {
-    // Ruling R15 I1: the inviter applies the join but its reply is lost. The kept
-    // `node.key` lets the same ticket succeed on retry (the inviter knows that key).
     let hs = hosts(&[Serve::Attached]).await;
     let _site = deploy_site(&hs[0]).await;
     let root = tempfile::tempdir().unwrap();
@@ -937,7 +912,6 @@ async fn join_retried_with_the_same_ticket_after_a_lost_reply() {
     let c = join(&dir, &ticket, opts()).await;
     assert_eq!(std::fs::read(dir.join("node.key")).unwrap(), key);
     wait_service(&c, SITE, 1).await;
-    // One member for this identity, and no other client.
     let clients: Vec<_> = hs[0]
         .node()
         .members()
@@ -954,7 +928,6 @@ async fn join_retried_with_the_same_ticket_after_a_lost_reply() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dir_with_only_a_node_key_accepts_join() {
-    // A join interrupted after the key was written (process killed, call cancelled).
     let hs = hosts(&[Serve::Attached]).await;
     let root = tempfile::tempdir().unwrap();
     let dir = client_dir(&root);
@@ -972,8 +945,6 @@ async fn dir_with_only_a_node_key_accepts_join() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn drop_without_shutdown_then_open() {
-    // Ruling R15 M1: a dropped client keeps its directory locked until its node has let
-    // go of it, so a reopen is refused as `AlreadyOpen` meanwhile, never Io/Internal.
     let hs = hosts(&[Serve::Attached]).await;
     let root = tempfile::tempdir().unwrap();
     let dir = client_dir(&root);
@@ -998,9 +969,6 @@ async fn drop_without_shutdown_then_open() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn drop_off_runtime_tears_down_on_the_clients_runtime() {
-    // Ruling R16: a client dropped on a thread without a Tokio runtime (an FFI object
-    // collected on a finalizer thread) still tears down on the runtime it started on, so
-    // its directory stays locked until its node has let go of it, then reopens.
     let hs = hosts(&[Serve::Attached]).await;
     let root = tempfile::tempdir().unwrap();
     let dir = client_dir(&root);

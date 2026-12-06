@@ -17,7 +17,6 @@ open class RustPlugin : Plugin<Project> {
     override fun apply(project: Project) = with(project) {
         config = extensions.create("rust", Config::class.java)
 
-        // Meshnode ships arm64-v8a, plus x86_64 for the emulator.
         val defaultAbiList = listOf("arm64-v8a", "x86_64");
         val abiList = (findProperty("abiList") as? String)?.split(',') ?: defaultAbiList
 

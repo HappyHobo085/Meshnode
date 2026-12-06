@@ -365,7 +365,6 @@ async fn hello_version_mismatch_closes() {
             state: Some(DaemonState::Running)
         }
     );
-    // The daemon closed: nothing more arrives, and a request goes unanswered.
     let _ = write_frame(&mut s, &AdminRequest::Status).await;
     assert_eq!(next_response(&mut s).await, None);
     let mismatch = AdminError::VersionMismatch { cli: 1, daemon: 2 };
@@ -382,7 +381,6 @@ async fn request_round_trip_every_variant() {
     let mut c = d.client().await;
     assert_eq!(c.daemon_state(), DaemonState::Running);
     for req in every_request() {
-        // Init, Join and ResetIdentity are only accepted by an uninitialised daemon.
         let state = match req {
             AdminRequest::Init { .. }
             | AdminRequest::Join { .. }
@@ -394,7 +392,6 @@ async fn request_round_trip_every_variant() {
         let got = c.request(req.clone()).await.expect("request");
         assert_eq!(got, want, "for {req:?}");
     }
-    // Streamed requests have their own methods.
     let r = c
         .request(AdminRequest::LogsTail {
             lines: 1,
@@ -410,7 +407,6 @@ async fn request_round_trip_every_variant() {
         })
         .await;
     assert!(matches!(r, Err(AdminError::Protocol(_))), "{r:?}");
-    // The connection is still usable.
     assert_eq!(
         c.request(AdminRequest::Members).await.unwrap(),
         expected_response(&AdminRequest::Members)
@@ -459,7 +455,6 @@ async fn uninitialised_accepts_only_bootstrap_requests() {
             expected_response(&req)
         );
     }
-    // Init and Join only while uninitialised.
     *d.fake.state.lock().unwrap() = DaemonState::Running;
     for req in [
         AdminRequest::Init { name: "pc".into() },
@@ -606,7 +601,6 @@ async fn deploy_static_upload() {
             .collect();
         assert_eq!(got, &want);
     }
-    // `save_files` writes the tree under the backend's directory.
     let r = c
         .deploy_static("saved".into(), DeployOpts::default(), files.clone())
         .await
@@ -622,13 +616,11 @@ async fn deploy_static_upload() {
         big
     );
     assert_eq!(std::fs::read(save.join("empty")).unwrap(), b"");
-    // The connection stays usable after an upload.
     assert!(matches!(
         c.request(AdminRequest::Status).await.unwrap(),
         AdminResponse::Status(_)
     ));
 
-    // The client refuses invalid paths before sending.
     let mut bad = files.clone();
     bad[0].0.path = "../x".into();
     let r = c
@@ -636,7 +628,6 @@ async fn deploy_static_upload() {
         .await;
     assert!(matches!(r, Err(AdminError::InvalidUpload(_))), "{r:?}");
 
-    // The daemon refuses them itself, whatever the client.
     let meta = |p: &str, size| FileMeta {
         path: p.into(),
         size,
@@ -645,28 +636,23 @@ async fn deploy_static_upload() {
     expect_rejected(&d, vec![meta("/etc/x", 1)], vec![vec![1]]).await;
     expect_rejected(&d, vec![meta("C:/x", 1)], vec![vec![1]]).await;
     expect_rejected(&d, vec![meta("a\\b", 1)], vec![vec![1]]).await;
-    // Declared 10 bytes, sent 5.
     expect_rejected(&d, vec![meta("a", 10)], vec![vec![0; 5]]).await;
-    // Declared 5, sent 10.
     expect_rejected(
         &d,
         vec![meta("a", 5), meta("b", 1)],
         vec![vec![0; 10], vec![1]],
     )
     .await;
-    // A file over 64 MiB, and a total of 1 GiB + 1 (declared only; nothing is sent).
     expect_rejected(&d, vec![meta("a", MAX_UPLOAD_FILE + 1)], vec![]).await;
     let mut total: Vec<_> = (0..16)
         .map(|i| meta(&format!("f{i}"), MAX_UPLOAD_FILE))
         .collect();
     total.push(meta("one-more", 1));
     expect_rejected(&d, total, vec![]).await;
-    // More than 100 000 files (declared only).
     let many: Vec<_> = (0..=MAX_UPLOAD_FILES)
         .map(|i| meta(&format!("f{i}"), 0))
         .collect();
     expect_rejected(&d, many, vec![]).await;
-    // A colon in any segment.
     expect_rejected(&d, vec![meta("a/b:c", 1)], vec![vec![1]]).await;
     assert_eq!(
         d.fake.uploads.lock().unwrap().len(),
@@ -681,7 +667,6 @@ async fn deploy_static_refused_by_state_reports_daemon_error() {
     let d = daemon().await;
     *d.fake.state.lock().unwrap() = DaemonState::Uninitialised;
     let src = tempfile::tempdir().unwrap();
-    // More than any pipe or socket buffer, so the daemon closes while the client writes.
     let files = write_tree(
         src.path(),
         &[("a", vec![1; 3 << 20]), ("b", vec![2; 3 << 20])],
@@ -714,7 +699,6 @@ async fn logs_tail_follow_streams() {
         let all: Vec<Vec<String>> = all.into_iter().map(|r| r.unwrap()).collect();
         assert_eq!(all, vec![vec!["line 0", "line 1", "line 2"]]);
     }
-    // The connection is usable after a finished tail.
     assert!(matches!(
         c.request(AdminRequest::Status).await.unwrap(),
         AdminResponse::Status(_)
@@ -730,7 +714,6 @@ async fn logs_tail_follow_streams() {
     }
     drop(s);
     drop(c);
-    // With no new lines to write, the daemon still notices the client left.
     timeout(WAIT, async {
         while !d.fake.follow_ended.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -747,7 +730,6 @@ async fn logs_tail_follow_streams() {
         })
         .await;
     assert!(r.is_err());
-    // Over 10 000 lines is refused.
     let s = c.logs_tail(10_001, false);
     let all: Vec<_> = s.collect().await;
     assert!(
@@ -768,19 +750,16 @@ async fn garbage_frame_closes_connection_only() {
     let d = daemon().await;
     let mut good = d.client().await;
 
-    // Undecodable bytes in a well-formed frame.
     let mut a = raw_hello(&d).await;
     a.write_all(&[0, 0, 0, 3, 1, 0xff, 0xff]).await.unwrap();
     a.flush().await.unwrap();
     assert_eq!(next_response(&mut a).await, None);
 
-    // A length prefix over the limit.
     let mut b = raw_hello(&d).await;
     b.write_all(&u32::MAX.to_be_bytes()).await.unwrap();
     b.flush().await.unwrap();
     assert_eq!(next_response(&mut b).await, None);
 
-    // Garbage instead of a Hello.
     let mut h = connect_raw(&d.endpoint()).await.unwrap();
     h.write_all(&[0, 0, 0, 2, 9, 9]).await.unwrap();
     h.flush().await.unwrap();
@@ -793,7 +772,6 @@ async fn garbage_frame_closes_connection_only() {
             .is_none()
     );
 
-    // Everyone else is unaffected.
     assert!(matches!(
         good.request(AdminRequest::Status).await.unwrap(),
         AdminResponse::Status(_)
@@ -812,7 +790,6 @@ async fn endpoint_in_use_refused() {
     let other = Fake::new(d.dir.path());
     let r = AdminServer::bind(&d.endpoint(), Access::CurrentUserOnly, other.clone());
     assert!(matches!(r, Err(AdminError::InUse(_))), "{:?}", r.err());
-    // The first daemon still serves.
     let mut c = d.client().await;
     assert!(c.request(AdminRequest::Status).await.is_ok());
     drop(c);
@@ -822,9 +799,6 @@ async fn endpoint_in_use_refused() {
         dir: keep, server, ..
     } = d;
     server.unwrap().shutdown().await;
-    // Once it stopped, the endpoint is free again. On Windows a pipe handle with pending
-    // overlapped I/O is closed by the runtime when that I/O completes, a moment after
-    // `shutdown` returns, so the rebind is retried briefly.
     let again = timeout(WAIT, async {
         loop {
             match AdminServer::bind(&ep, Access::CurrentUserOnly, other.clone()) {
@@ -872,11 +846,9 @@ async fn not_running_reported() {
         AdminError::NotRunning.to_string(),
         "meshd is not running (start it with \"meshd run\" or \"meshd service install\")"
     );
-    // After shutdown, too.
     let d = daemon().await;
     let ep = d.endpoint();
     d.stop().await;
-    // A pipe instance may outlive `shutdown` by a moment (see `endpoint_in_use_refused`).
     timeout(WAIT, async {
         while !matches!(AdminClient::connect(&ep).await, Err(AdminError::NotRunning)) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -946,7 +918,6 @@ async fn seventeenth_connection_waits_or_refused() {
             .is_err(),
         "the 17th connection was answered"
     );
-    // One leaves: the waiting one is served.
     drop(clients.pop());
     let mut c = timeout(WAIT, waiting)
         .await
@@ -999,7 +970,6 @@ async fn idle_connection_is_closed() {
     .await;
     let mut busy = d.client().await;
     let mut idle = d.client().await;
-    // Requests within the idle time keep a connection open.
     for _ in 0..4 {
         tokio::time::sleep(SHORT / 3).await;
         assert!(busy.request(AdminRequest::Status).await.is_ok());
@@ -1031,7 +1001,6 @@ async fn stalled_upload_is_closed() {
     )
     .await
     .unwrap();
-    // No FileData follows: the daemon gives up and closes without an answer.
     let started = std::time::Instant::now();
     assert_eq!(next_response(&mut s).await, None);
     assert!(
@@ -1062,7 +1031,6 @@ async fn follow_stream_is_not_idle() {
     d.stop().await;
 }
 
-// ---- the in-process transport ----
 
 fn in_process() -> (tempfile::TempDir, Arc<Fake>, InProcessAdmin) {
     let dir = tempfile::tempdir().unwrap();
@@ -1170,7 +1138,6 @@ async fn in_process_deploy_static_round_trip() {
         big
     );
     assert_eq!(std::fs::read(save.join("empty")).unwrap(), b"");
-    // A declared size that disagrees with the bytes is refused.
     let mut mismatch = file("a", &[0; 5]);
     mismatch.0.size = 10;
     let r = admin
@@ -1202,7 +1169,6 @@ async fn in_process_upload_rejects_count_over_limit() {
         .deploy_static("site".into(), DeployOpts::default(), many)
         .await;
     assert!(is_error(&r, ErrorCode::InvalidArgument), "{r:?}");
-    // Declared over the per-file limit; the check comes before any bytes are looked at.
     let mut big = file("a", &[]);
     big.0.size = MAX_UPLOAD_FILE + 1;
     let r = admin
@@ -1225,7 +1191,6 @@ async fn in_process_logs_tail_streams_then_ends() {
     let all: Vec<String> = all.into_iter().map(|r| r.unwrap()).collect();
     assert_eq!(all, vec!["line 0", "line 1", "line 2"]);
 
-    // Follow: lines keep coming; dropping the stream ends the backend.
     let mut s = Box::pin(admin.logs_tail(AdminRequest::LogsTail {
         lines: 1,
         follow: true,
@@ -1236,7 +1201,6 @@ async fn in_process_logs_tail_streams_then_ends() {
     let next = timeout(WAIT, s.next()).await.unwrap().unwrap().unwrap();
     assert_eq!(next, "new 1");
     drop(s);
-    // The backend notices the consumer left (send fails or client_gone) and ends itself.
     timeout(WAIT, async {
         while !fake.follow_ended.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1245,7 +1209,6 @@ async fn in_process_logs_tail_streams_then_ends() {
     .await
     .expect("backend never saw the stream drop");
 
-    // An error end is yielded as Err.
     let too_many = admin.logs_tail(AdminRequest::LogsTail {
         lines: mesh_admin::MAX_LOG_LINES + 1,
         follow: false,

@@ -147,7 +147,6 @@ async fn referenced(shared: &Shared) -> Result<Option<BTreeSet<BlobHash>>, Servi
     }
     let mut kinds = shared.active_kinds();
     for name in names {
-        // An unreadable manifest hides what it references, so the pass is abandoned.
         if let Some(m) = read_manifest(store, &name).await? {
             kinds.push(m.kind);
         }
@@ -167,7 +166,6 @@ async fn referenced(shared: &Shared) -> Result<Option<BTreeSet<BlobHash>>, Servi
             }
         }
     }
-    // The manifest view is only trusted if the node stayed up while it was read.
     Ok((node.status() == NodeStatus::Running).then_some(keep))
 }
 
@@ -199,8 +197,6 @@ async fn sweep_local(shared: &Shared) -> Result<(), ServicesError> {
                 g
             }
         };
-        // A purge replicated from another node may not have reached this node's running
-        // instance yet: never drop the namespace it still serves (a later pass will).
         let in_use = shared
             .active(name)
             .is_some_and(|a| a.generation == generation);
@@ -235,7 +231,6 @@ pub(crate) async fn run_once(shared: &Shared) -> Result<(), ServicesError> {
         if keep.contains(&hash) || !owned.contains(&key) {
             continue;
         }
-        // A first sighting in the future (the clock moved back) restarts the grace period.
         let first = old
             .first_unreferenced_ms
             .get(&key)
@@ -250,7 +245,6 @@ pub(crate) async fn run_once(shared: &Shared) -> Result<(), ServicesError> {
     }
     if !doomed.is_empty() {
         hold_point(shared).await;
-        // Manifests may have changed since `keep` was computed: look again before removing.
         let Some(keep) = referenced(shared).await? else {
             info!("blob GC skipped: node is not running");
             return Ok(());
@@ -261,8 +255,6 @@ pub(crate) async fn run_once(shared: &Shared) -> Result<(), ServicesError> {
     if doomed.is_empty() {
         return Ok(());
     }
-    // One sweep for all of them (a few blob-GC ticks), so the lock is held about as long
-    // as a single removal.
     let blobs = shared.node.blobs();
     if let Err(e) = blobs.remove_many(&doomed).await {
         warn!(count = doomed.len(), error = %e, "blob removal failed");
@@ -270,7 +262,6 @@ pub(crate) async fn run_once(shared: &Shared) -> Result<(), ServicesError> {
     }
     let mut removed = BTreeSet::new();
     for hash in &doomed {
-        // A fetch may have pinned it again meanwhile; then it stays owned.
         if !blobs.is_pinned(*hash).await? {
             info!(hash = %hash.to_hex(), "removed unreferenced service blob");
             removed.insert(hash.to_hex().to_string());
@@ -312,7 +303,6 @@ impl GcTask {
 async fn run(shared: Arc<Shared>, every: Duration, mut stop: watch::Receiver<bool>) {
     let cancelled = shared.node.cancelled();
     tokio::pin!(cancelled);
-    // The first pass is one interval after start, not at start.
     let mut tick = interval_at(Instant::now() + every, every);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {

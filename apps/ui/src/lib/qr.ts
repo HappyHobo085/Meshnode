@@ -24,7 +24,6 @@ export function parseQr(svg: string): QrShape | null {
     root.getElementsByTagName("path"),
     (p) => p.getAttribute("d")?.trim() ?? "",
   );
-  // One bad path means a partial code that would scan wrong or not at all: draw nothing.
   if (paths.length === 0 || !paths.every((d) => PATH_DATA.test(d))) return null;
   return { viewBox, d: paths.join("") };
 }

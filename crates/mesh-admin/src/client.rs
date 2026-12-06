@@ -114,8 +114,6 @@ impl AdminClient {
                 )));
             }
             if let Err(e) = write_frame(&mut self.conn, &FileData { bytes }).await {
-                // The daemon refuses a bad upload by answering and closing; the answer
-                // may still be readable.
                 return match read_frame(&mut self.conn, MAX_FRAME).await {
                     Ok(Some(resp)) => Ok(resp),
                     _ => Err(e.into()),
@@ -158,7 +156,6 @@ impl AdminClient {
         &mut self,
         req: AdminRequest,
     ) -> impl Stream<Item = Result<Vec<String>, AdminError>> + '_ {
-        // State: the client, whether the request was sent, whether the stream ended.
         futures_util::stream::unfold((self, false, false), move |(c, sent, done)| {
             let req = req.clone();
             async move {

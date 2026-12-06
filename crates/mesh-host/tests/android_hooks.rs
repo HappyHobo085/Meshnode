@@ -136,7 +136,6 @@ async fn start_in(dir: TempDir, cfg: HostConfig, host: HostOptions) -> D {
 }
 
 async fn start_test(dir: TempDir, mut cfg: HostConfig, opts: TestOptions) -> D {
-    // `free_port` races with parallel tests: when the gateway cannot bind, try a fresh port.
     let mut attempt = 1;
     let daemon = loop {
         let r = timeout(
@@ -278,14 +277,12 @@ async fn wake_triggers_catch_up() {
     assert_eq!(out.peers, 1, "{out:?}");
     assert_eq!(out.rounds_completed, 1, "{out:?}");
     assert!(!out.timed_out, "{out:?}");
-    // Balanced, not charging: the catch-up lock, for the duration of the wake only.
     assert_eq!(rec.of("catchup"), ["+catchup:60000", "-catchup"]);
     assert!(
         rec.of("alarm").is_empty(),
         "no alarm lock with periodic_wake_s = 0"
     );
 
-    // The status summary.
     let s = b.daemon.status();
     assert_eq!(s.state, DaemonState::Running);
     assert_eq!(s.node_id, Some(hex::encode(b.id().await.0)));
@@ -307,9 +304,7 @@ async fn incoming_after_silence_takes_catchup_lock() {
         .as_millis() as u64;
     let clock = ManualClock::new(now);
     let (a, b, rec) = pair_with(Some(DynClock(Arc::new(clock.clone())))).await;
-    // Joined and online on the frozen clock: no silence yet, so no catch-up lock.
     assert!(rec.of("catchup").is_empty(), "{:?}", rec.all());
-    // `a`'s periodic rounds reach `b` after more than a minute of (wall) silence.
     clock.advance(61_000);
     wait_for("the catch-up lock released", || async {
         rec.of("catchup").len() >= 2
@@ -339,7 +334,6 @@ async fn wake_when_uninitialised_is_noop() {
     assert_eq!(s.state, DaemonState::Uninitialised);
     assert_eq!((s.node_id, s.mesh_name), (None, None));
     assert_eq!((s.services_hosted, s.peers_online), (0, 0));
-    // The power state set while no node runs applies to the node started later.
     d.daemon.set_power(PowerState {
         policy: PowerPolicy::Saver,
         charging: false,
@@ -359,7 +353,6 @@ async fn wake_when_uninitialised_is_noop() {
 async fn saver_screen_off_refuses_httpfwd_503() {
     let (a, b, _rec) = pair().await;
     counter_on(&a, &b).await;
-    // Only the phone serves the counter.
     assert_eq!(b.daemon.status().services_hosted, 1);
     assert_eq!(a.daemon.status().services_hosted, 0);
     b.daemon.set_power(PowerState {
@@ -368,8 +361,6 @@ async fn saver_screen_off_refuses_httpfwd_503() {
         screen_on: false,
     });
     let served = b.daemon.httpfwd_served_for_test().await;
-    // The paused phone answers `503 Service not yet replicated`, which the desktop's
-    // forwarder retries elsewhere; with no other host it gives up with a 502.
     let (code, body) = http_get(a.gateway(), "counter.mesh.localhost", "/").await;
     assert_eq!(
         (code, body.as_str()),
@@ -402,7 +393,6 @@ async fn request_lock_acquired_and_released() {
         b.daemon.requests_in_flight() == 0
     })
     .await;
-    // Balanced: the request's lock (the longest service timeout + 30 s), kept for 30 s.
     assert_eq!(rec.of("request"), ["+request:330000"]);
 
     tokio::time::pause();
@@ -423,7 +413,6 @@ async fn always_on_holds_until_policy_change() {
     let mut cfg = test_config();
     cfg.android.power = PowerPolicy::AlwaysOn;
     let d = start(cfg, host).await;
-    // Taken at start, with no node running.
     assert_eq!(rec.all(), ["+always:18446744073709551615"]);
     d.daemon.set_power(PowerState {
         policy: PowerPolicy::AlwaysOn,
@@ -441,7 +430,6 @@ async fn always_on_holds_until_policy_change() {
             "+charging:18446744073709551615"
         ]
     );
-    // Shutdown lets go of it.
     d.stop().await;
     assert_eq!(rec.all().last().map(String::as_str), Some("-charging"));
 }
@@ -476,7 +464,6 @@ fn android_config_round_trip() {
         assert_eq!(HostConfig::load_or_default(dir.path()).unwrap(), cfg);
     }
 
-    // Written by hand: a partial section takes the defaults; unknown values are refused.
     std::fs::write(&file, "[android]\npower = \"saver\"\n").unwrap();
     let cfg = HostConfig::load_or_default(dir.path()).unwrap();
     assert_eq!(cfg.android.power, PowerPolicy::Saver);
@@ -498,7 +485,6 @@ async fn request_lock_released_after_failed_request() {
         .await
         .expect("connect to b");
     let (mut send, _recv) = conn.open_bi().await.unwrap();
-    // The start of a frame, never completed.
     send.write_all(&[0, 0, 1, 0, 7]).await.unwrap();
     wait_for("b accepted the stream", || async {
         !rec.of("request").is_empty()
@@ -532,7 +518,6 @@ async fn network_changed_from_a_foreign_thread() {
         AdminResponse::Ok
     );
     let before = d.daemon.network_changes_for_test().await;
-    // As from a JNI thread: no Tokio runtime there.
     std::thread::scope(|s| {
         s.spawn(|| {
             assert!(tokio::runtime::Handle::try_current().is_err());
@@ -560,7 +545,6 @@ async fn power_policy_persists_across_restart() {
         std::fs::read_to_string(&file).is_ok_and(|t| t.contains("power = \"saver\""))
     })
     .await;
-    // Charging or screen changes alone do not touch the file.
     let saved = std::fs::read_to_string(&file).unwrap();
     d.daemon.set_power(PowerState {
         policy: PowerPolicy::Saver,
@@ -570,12 +554,10 @@ async fn power_policy_persists_across_restart() {
     let dir = d.stop().await;
     assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
 
-    // As the hosts do: the config comes from meshd.toml.
     let cfg = HostConfig::load_or_default(dir.path()).unwrap();
     assert_eq!(cfg.android.power, PowerPolicy::Saver);
     let d = start_in(dir, cfg, host).await;
     assert_eq!(d.daemon.power_state().policy, PowerPolicy::Saver);
-    // Back to the default: the section leaves the file again.
     d.daemon.set_power(balanced(false, true));
     let dir = d.stop().await;
     let text = std::fs::read_to_string(dir.path().join(CONFIG_FILE)).unwrap();

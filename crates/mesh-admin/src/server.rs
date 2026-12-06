@@ -240,8 +240,6 @@ impl RequestIo<'_> {
         if !self.gone {
             match &mut self.src {
                 Source::Conn(conn) => {
-                    // EOF, an error, or a byte the client may not send now: either way it
-                    // is done.
                     let mut b = [0u8; 1];
                     let _ = conn.read(&mut b).await;
                 }
@@ -392,8 +390,6 @@ async fn accept_loop(
 ) {
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
-        // Take a slot first: with all of them in use, new clients wait in the listen
-        // backlog (Unix) or on the pending pipe instance (Windows).
         let permit = tokio::select! {
             _ = cancel.cancelled() => break,
             p = slots.clone().acquire_owned() => match p {
@@ -508,7 +504,6 @@ pub(crate) async fn dispatch(
 ) -> Outcome {
     if let Err((code, message)) = check(backend.state(), &req) {
         let resp = AdminResponse::Error { code, message };
-        // A refused upload's files are already on their way: answer, then close.
         return if matches!(req, AdminRequest::DeployStatic { .. }) {
             Outcome::ReplyAndClose(resp)
         } else {

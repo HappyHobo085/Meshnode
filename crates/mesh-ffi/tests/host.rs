@@ -32,7 +32,6 @@ async fn start_is_idempotent() {
     assert_eq!(first, second);
     assert_eq!(mesh_ffi::starts_for_test() - before, 1);
     assert_eq!(mesh_ffi::status(), first);
-    // Another data directory while running is refused.
     let other = TempDir::new().unwrap();
     let err = mesh_ffi::start(dir_str(&other)).await.unwrap_err();
     assert!(matches!(err, FfiError::AlreadyRunning { .. }), "{err:?}");
@@ -63,9 +62,7 @@ async fn stop_then_start() {
     mesh_ffi::start(dir_str(&dir)).await.unwrap();
     mesh_ffi::stop().await;
     assert_eq!(mesh_ffi::status().state, FfiState::Stopped);
-    // Stopping twice is a no-op.
     mesh_ffi::stop().await;
-    // The data lock was released: the same directory starts again.
     let st = mesh_ffi::start(dir_str(&dir)).await.unwrap();
     assert_eq!(st.state, FfiState::Uninitialised);
     assert_eq!(st.last_error, None);
@@ -79,7 +76,6 @@ async fn stop_during_start_ends_stopped() {
     let (started, ()) = tokio::join!(mesh_ffi::start(dir_str(&dir)), mesh_ffi::stop());
     started.unwrap();
     assert_eq!(mesh_ffi::status().state, FfiState::Stopped);
-    // And the host still starts afterwards.
     let st = mesh_ffi::start(dir_str(&dir)).await.unwrap();
     assert_eq!(st.state, FfiState::Uninitialised);
     mesh_ffi::stop().await;
@@ -97,7 +93,6 @@ async fn admin_bytes_round_trip() {
         AdminResponse::Status(info) => assert_eq!(info.state, DaemonState::Uninitialised),
         other => panic!("{other:?}"),
     }
-    // Garbage is a decode error, not a panic.
     let err = mesh_ffi::admin(vec![0xff, 0xff, 0xff]).await.unwrap_err();
     assert!(matches!(err, FfiError::Decode { .. }), "{err:?}");
     mesh_ffi::stop().await;
@@ -126,7 +121,6 @@ async fn panic_in_start_leaves_stopped() {
             .is_some_and(|e| e.contains("test panic")),
         "{st:?}"
     );
-    // The daemon started before the panic let go of its data directory.
     let st = mesh_ffi::start(dir_str(&dir)).await.unwrap();
     assert_eq!(st.state, FfiState::Uninitialised);
     assert_eq!(st.last_error, None);
@@ -162,15 +156,12 @@ async fn wake_lock_sink_receives_always_on() {
     assert!(rec.take().is_empty());
     mesh_ffi::set_power_policy(FfiPowerPolicy::AlwaysOn).unwrap();
     assert_eq!(rec.take(), [format!("+always:{}", u64::MAX)]);
-    // A wake without a node does nothing (and does not fail).
     mesh_ffi::wake(FfiWakeReason::Alarm).await;
     mesh_ffi::network_changed();
     mesh_ffi::stop().await;
     assert_eq!(rec.take(), ["-always"]);
-    // The policy was persisted to meshd.toml.
     let toml = std::fs::read_to_string(dir.path().join("meshd.toml")).unwrap();
     assert!(toml.contains("always_on"), "{toml}");
-    // Without a node there is no policy to change.
     assert!(matches!(
         mesh_ffi::set_power_policy(FfiPowerPolicy::Balanced),
         Err(FfiError::NotRunning)
@@ -186,8 +177,6 @@ async fn wake_lock_sink_set_after_start_gets_held_locks() {
     mesh_ffi::start(dir_str(&dir)).await.unwrap();
     mesh_ffi::set_power_policy(FfiPowerPolicy::AlwaysOn).unwrap();
     assert_eq!(early.take(), [format!("+always:{}", u64::MAX)]);
-    // A sink registered later (the service restarted) takes the locks held and gets the
-    // later events; the old one lets go of them and gets nothing more.
     let late = Arc::new(Rec::default());
     mesh_ffi::set_wake_lock_sink(late.clone());
     assert_eq!(early.take(), ["-always"]);
@@ -205,7 +194,6 @@ async fn status_when_stopped() {
     assert_eq!(st.state, FfiState::Stopped);
     assert_eq!(st.node_id, None);
     assert!(st.gateway_ports.is_empty());
-    // Not relevant without a node, but must not hang.
     tokio::time::timeout(Duration::from_secs(5), mesh_ffi::wake(FfiWakeReason::Boot))
         .await
         .unwrap();
@@ -275,9 +263,7 @@ async fn admin_logs_and_deploy_static() {
     }
     let dir = TempDir::new().unwrap();
     mesh_ffi::start(dir_str(&dir)).await.unwrap();
-    // No log files yet: the tail still ends.
     let _ = logs(&tail).await;
-    // A static deploy needs a running node.
     let opts = postcard::to_allocvec(&mesh_admin::DeployOpts::default()).unwrap();
     let files = vec![mesh_ffi::FfiFile {
         path: "index.html".into(),
@@ -299,13 +285,11 @@ async fn policy_comes_from_meshd_toml() {
 power = \"saver\"
 ";
     std::fs::write(dir.path().join("meshd.toml"), toml).unwrap();
-    // Reported before the start: only charging and screen exist to report.
     mesh_ffi::set_power_state(true, false);
     assert_eq!(mesh_ffi::status().power_policy, None);
     let st = mesh_ffi::start(dir_str(&dir)).await.unwrap();
     assert_eq!(st.power_policy, Some(FfiPowerPolicy::Saver));
     assert_eq!(mesh_ffi::status().power_policy, Some(FfiPowerPolicy::Saver));
-    // Charging and screen reports while running never touch the policy.
     mesh_ffi::set_power_state(false, true);
     mesh_ffi::set_power_state(true, true);
     assert_eq!(mesh_ffi::status().power_policy, Some(FfiPowerPolicy::Saver));
@@ -324,7 +308,6 @@ async fn stop_while_start_holds_the_lock_ends_stopped() {
     mesh_ffi::pause_next_start_for_test();
     let d = dir_str(&dir);
     let start = tokio::spawn(async move { mesh_ffi::start(d).await });
-    // The daemon is up (data lock held) and start holds the host lock.
     tokio::time::timeout(Duration::from_secs(10), mesh_ffi::start_paused_for_test())
         .await
         .unwrap();
@@ -336,7 +319,6 @@ async fn stop_while_start_holds_the_lock_ends_stopped() {
     assert_eq!(st.state, FfiState::Stopped);
     stop.await.unwrap();
     assert_eq!(mesh_ffi::status().state, FfiState::Stopped);
-    // The data lock was released.
     let st = mesh_ffi::start(dir_str(&dir)).await.unwrap();
     assert_eq!(st.state, FfiState::Uninitialised);
     mesh_ffi::stop().await;

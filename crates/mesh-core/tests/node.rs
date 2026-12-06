@@ -83,8 +83,6 @@ async fn create_mesh_writes_genesis_and_self_member() {
     })
     .await;
 
-    // A founder-only mesh has a host: the reactor never reports `NoEffectiveHost`, neither
-    // for the founding writes nor for a later `_mesh` change.
     a.set_info(None, Some(vec!["t".into()])).await.unwrap();
     let mut seen = Vec::new();
     let has_tag = |a: &Node| {
@@ -94,7 +92,6 @@ async fn create_mesh_writes_genesis_and_self_member() {
             .is_some_and(|i| i.tags == ["t"])
     };
     while !has_tag(&a) {
-        // Record every event, not only the one waited for.
         let pred = |e: &NodeEvent| {
             seen.push(e.clone());
             *e == NodeEvent::MembersChanged
@@ -192,7 +189,6 @@ async fn simultaneous_dial_keeps_one_connection() {
     let (mut ea, mut eb) = (a.subscribe(), b.subscribe());
     let (addr_a, addr_b) = (own_addr(&a).await, own_addr(&b).await);
 
-    // Both learn the other's address at once, so both dial at once.
     tokio::join!(async { a.add_hint(b.node_id(), addr_b) }, async {
         b.add_hint(a.node_id(), addr_a)
     },);
@@ -203,7 +199,6 @@ async fn simultaneous_dial_keeps_one_connection() {
         a.connection_count() == 1 && b.connection_count() == 1
     })
     .await;
-    // The surviving connection carries replication both ways.
     a.store().set("app", "from_a", b"1".to_vec()).await.unwrap();
     b.store().set("app", "from_b", b"2".to_vec()).await.unwrap();
     converged(&[&a, &b], T).await;
@@ -221,7 +216,6 @@ async fn second_open_of_same_dir_errors() {
     let a = Node::create_mesh(test_cfg(d.path(), "a").0).await.unwrap();
     let r = Node::open(test_cfg(d.path(), "a").0).await;
     assert!(r.is_err(), "a second open of a live data dir must fail");
-    // The failed open left the running node intact.
     a.store().set("app", "k", b"v".to_vec()).await.unwrap();
     timeout(T, a.shutdown()).await.unwrap();
 }
@@ -255,7 +249,6 @@ async fn wrong_mesh_refuses_start() {
     let founder = a.node_id();
     timeout(T, a.shutdown()).await.unwrap();
 
-    // Same founder key, different nonce: another mesh.
     write_genesis(
         d.path(),
         &MeshGenesis {
@@ -311,7 +304,6 @@ impl CrashableNode {
             });
             ready_tx.send(()).unwrap();
             let _ = crash_rx.recv();
-            // Kill every task first; only then let the node's handles go.
             drop(rt);
             drop(node);
         });
@@ -338,8 +330,6 @@ impl CrashableNode {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn crashed_peer_reconnects_quickly() {
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    // The survivor has the lower id and dials; the higher id crashes. The survivor is then
-    // left holding a dead connection that it dialled itself (spec §6.1 duplicate rule).
     let (sdir, cdir) = if id_of_dir(d1.path()) < id_of_dir(d2.path()) {
         (d1.path(), d2.path())
     } else {
@@ -409,7 +399,6 @@ async fn node_handle_drop_does_not_cancel() {
     drop(h);
     drop(copy);
     assert!(!a.is_stopped());
-    // The node still replicates.
     a.store().set("app", "k", b"v".to_vec()).await.unwrap();
     wait_until("b sees the write", T, || async {
         b.store().get("app", "k").await.unwrap().as_deref() == Some(&b"v"[..])
@@ -435,7 +424,6 @@ async fn node_handle_cancelled_resolves_on_shutdown() {
     timeout(T, cancelled)
         .await
         .expect("cancelled never resolved");
-    // Also after the fact, and for a clone.
     timeout(T, h.clone().cancelled()).await.unwrap();
 }
 
@@ -509,11 +497,9 @@ mod extra {
     async fn extra_protocols_are_gated() {
         let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, b) = echo_pair(da.path(), db.path()).await;
-        // A member is served.
         let conn = b.handle().connect(a.node_id(), ECHO).await.unwrap();
         assert_eq!(echo_roundtrip(&conn, b"ok").await, b"ok");
 
-        // A bare endpoint that is no member is closed with NOT_MEMBER.
         let dx = tempfile::tempdir().unwrap();
         let mut cx = mesh_core::NodeConfig::new(dx.path(), "x");
         cx.relay = mesh_core::RelayChoice::Disabled;
@@ -543,7 +529,6 @@ mod extra {
         let stranger = NodeId([5; 32]);
         let r = a.handle().connect(stranger, ECHO).await;
         assert!(matches!(r, Err(NodeError::NotEffective)), "{:?}", r.err());
-        // A removed member is refused too.
         let bid = b.node_id();
         a.remove(bid).await.unwrap();
         wait_until("b no longer effective on a", T, || async {
@@ -593,7 +578,6 @@ mod extra {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn extra_connections_close_on_removal() {
         let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        // Both nodes serve the echo protocol.
         let mut ca = test_cfg(da.path(), "a").0;
         let mut cb = test_cfg(db.path(), "b").0;
         for c in [&mut ca, &mut cb] {
@@ -617,19 +601,14 @@ mod extra {
         })
         .await;
 
-        // a only knows b through the address b published; give it that address now.
         a.add_hint(bid, own_addr(&b).await);
-        // a learns b's address from b's record only after a sync; hand it over now.
         a.add_hint(bid, own_addr(&b).await);
-        // b -> a and a -> b, one connection each way, both used once.
         let b_to_a = b.handle().connect(aid, ECHO).await.unwrap();
         assert_eq!(echo_roundtrip(&b_to_a, b"x").await, b"x");
         let a_to_b = a.handle().connect(bid, ECHO).await.unwrap();
         assert_eq!(echo_roundtrip(&a_to_b, b"y").await, b"y");
 
         a.remove(bid).await.unwrap();
-        // a closed both with REMOVED: b sees the code on the connection it dialled, a sees
-        // its own close on the one it dialled.
         let err = timeout(T, b_to_a.closed()).await.expect("b->a stayed open");
         match err {
             iroh::endpoint::ConnectionError::ApplicationClosed(c) => {
@@ -647,7 +626,6 @@ mod extra {
     }
 }
 
-// ---------------------------------------------------------------- catch-up and wake
 
 mod catch_up {
     use super::*;
@@ -821,7 +799,6 @@ mod catch_up {
         })
         .await;
         assert_eq!(probe.log(), ["start", "end"]);
-        // Held until the round, not dropped at once.
         let at_end = probe.rounds_at_end.lock().unwrap().clone();
         assert!(
             at_end[0] > before,
@@ -848,7 +825,6 @@ mod catch_up {
         )
         .await;
         let b_id = b.node_id();
-        // `a` drops the link and refuses `b`'s redials: nothing reaches `b`.
         a.partition(&[b_id]);
         wait_until("link down", T, || async {
             !online(&a, b_id) && !online(&b, a_id)
@@ -857,7 +833,6 @@ mod catch_up {
         *probe.b.lock().unwrap() = Some(b.handle());
         let before = probe.rounds_with(a_id);
         clock_b.advance(MINUTE + 1_000);
-        // `b`'s redial backoff reaches its 1 s cap, so `a` dials first after the heal.
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(probe.log().is_empty(), "{:?}", probe.log());
         a.heal();
@@ -910,7 +885,6 @@ mod catch_up {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn wake_completes_rounds_with_connected_peers() {
         let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        // No periodic round and no catch-up: only `wake` can start one.
         let (a, b, _) = quiet_pair(da.path(), db.path(), None).await;
         let out = timeout(T, b.wake(Duration::from_secs(10))).await.unwrap();
         assert_eq!(out.peers, 1, "{out:?}");
@@ -924,15 +898,12 @@ mod catch_up {
     async fn wake_times_out_when_rounds_cannot_finish_in_time() {
         let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, b, _) = quiet_pair(da.path(), db.path(), None).await;
-        // No round is in progress (quiet timings) and none can cross the network in a
-        // zero limit, while the peer stays connected: wake must give up, not wait.
         let out = timeout(Duration::from_secs(1), b.wake(Duration::ZERO))
             .await
             .expect("wake waited past its limit");
         assert_eq!(out.peers, 1, "{out:?}");
         assert_eq!(out.rounds_completed, 0, "{out:?}");
         assert!(out.timed_out, "{out:?}");
-        // A huge limit does not overflow, and the round completes.
         let out = timeout(T, b.wake(Duration::MAX)).await.unwrap();
         assert!(!out.timed_out, "{out:?}");
         timeout(T, b.shutdown()).await.unwrap();

@@ -24,7 +24,6 @@
   const android = $derived(platform === "android");
   let connection: ConnectionDto | null = $state(null);
 
-  // ---- This device: name and tags --------------------------------------------------------
   let name = $state("");
   let tags: string[] = $state([]);
   let newTag = $state("");
@@ -33,7 +32,6 @@
   let infoError: UiError | null = $state(null);
   let tagError: string | null = $state(null);
 
-  // Until the user edits, the fields follow what the daemon reports.
   $effect(() => {
     const s = $status;
     if (!infoDirty && s) {
@@ -97,7 +95,6 @@
     }
   }
 
-  // ---- Config: port mappings and relay -------------------------------------------------
   interface Mapping {
     key: number;
     port: string;
@@ -222,21 +219,18 @@
     }
   }
 
-  // ---- Appearance -----------------------------------------------------------------------
   const THEMES: { value: Theme; label: string }[] = [
     { value: "system", label: "System" },
     { value: "light", label: "Light" },
     { value: "dark", label: "Dark" },
   ];
 
-  // ---- Latency --------------------------------------------------------------------------
   const others = $derived(
     $members
       .filter((m) => !m.isSelf)
       .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)),
   );
 
-  // ---- Danger zone ----------------------------------------------------------------------
   const removed = $derived($status?.state === "removed");
 
   onMount(() => {
@@ -572,7 +566,6 @@
     margin-bottom: var(--s-4);
   }
 
-  /* Each setting: what it is on the left, the controls on the right; stacked on phones. */
   .group {
     display: grid;
     grid-template-columns: minmax(180px, 280px) minmax(0, 1fr);
@@ -635,7 +628,6 @@
     flex: 1;
     min-width: 0;
   }
-  /* Line the button up with the input, below the field's label. */
   .add-tag > :global(.btn) {
     margin-top: calc(var(--fs-sm) * 1.5 + var(--s-2));
   }

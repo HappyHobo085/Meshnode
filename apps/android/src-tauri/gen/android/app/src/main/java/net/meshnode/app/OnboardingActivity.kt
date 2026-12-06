@@ -59,7 +59,6 @@ class OnboardingActivity : AppCompatActivity() {
     notificationsLine = text("")
     notificationsButton = button("Allow notifications") {
       if (Prefs(this).notificationDenials >= 2) {
-        // Android no longer shows the request after two denials: open the app's settings.
         open(
           Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
@@ -76,7 +75,6 @@ class OnboardingActivity : AppCompatActivity() {
     }
     batteryLine = text("")
     batteryButton = button("Allow running in the background") {
-      // Meshnode is a self-hosted server; the exemption is what keeps it reachable.
       @Suppress("BatteryLife")
       open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri()))
     }
@@ -97,7 +95,7 @@ class OnboardingActivity : AppCompatActivity() {
     column.addView(
       button("Continue") {
         Prefs(this).onboarded = true
-        finish() // back to MainActivity, which opened this over itself
+        finish()
       },
     )
 
@@ -139,9 +137,7 @@ class OnboardingActivity : AppCompatActivity() {
     try {
       startActivity(intent)
     } catch (e: ActivityNotFoundException) {
-      // Some builds lack the screen; the status line stays "missing".
     } catch (e: SecurityException) {
-      // As above.
     }
   }
 

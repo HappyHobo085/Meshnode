@@ -70,8 +70,6 @@ fn check(code: WIN32_ERROR) -> io::Result<()> {
 pub fn register() -> io::Result<()> {
     let key = wide(REGISTRY_KEY);
     let mut hkey: HKEY = std::ptr::null_mut();
-    // SAFETY: `key` is NUL-terminated; `hkey` is a valid out pointer; the other pointers
-    // are optional and null.
     check(unsafe {
         RegCreateKeyExW(
             HKEY_LOCAL_MACHINE,
@@ -95,15 +93,12 @@ pub fn register() -> io::Result<()> {
                 &TYPES_SUPPORTED.to_le_bytes(),
             )
         });
-    // SAFETY: opened above, closed once.
     unsafe { RegCloseKey(hkey) };
     result
 }
 
 fn set_value(hkey: HKEY, name: &str, kind: u32, data: &[u8]) -> io::Result<()> {
     let name = wide(name);
-    // SAFETY: `hkey` is open for setting values; `name` is NUL-terminated; `data` is valid
-    // for its length.
     check(unsafe {
         RegSetValueExW(
             hkey,
@@ -117,14 +112,12 @@ fn set_value(hkey: HKEY, name: &str, kind: u32, data: &[u8]) -> io::Result<()> {
 }
 
 fn as_bytes(w: &[u16]) -> &[u8] {
-    // SAFETY: any u16 slice is a valid byte slice of twice the length.
     unsafe { std::slice::from_raw_parts(w.as_ptr().cast(), std::mem::size_of_val(w)) }
 }
 
 /// Deletes the source's registry key; a missing key is fine. Needs Administrator.
 pub fn unregister() -> io::Result<()> {
     let key = wide(REGISTRY_KEY);
-    // SAFETY: `key` is NUL-terminated.
     match unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, key.as_ptr()) } {
         ERROR_FILE_NOT_FOUND => Ok(()),
         code => check(code),
@@ -134,16 +127,13 @@ pub fn unregister() -> io::Result<()> {
 /// A handle for writing entries under the source.
 pub struct EventLog(HANDLE);
 
-// SAFETY: an event source handle may be used from any thread.
 unsafe impl Send for EventLog {}
-// SAFETY: as above; ReportEventW is thread-safe.
 unsafe impl Sync for EventLog {}
 
 impl EventLog {
     /// Opens the source; `None` when the Event Log refuses (entries are then skipped).
     pub fn open() -> Option<EventLog> {
         let source = wide(SOURCE);
-        // SAFETY: `source` is NUL-terminated; a null server name is the local computer.
         let handle = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
         (!handle.is_null()).then_some(EventLog(handle))
     }
@@ -153,8 +143,6 @@ impl EventLog {
     pub fn report(&self, event: Event, message: &str) {
         let text = wide(message);
         let strings = [text.as_ptr()];
-        // SAFETY: the handle is open; `strings` holds one NUL-terminated string that
-        // outlives the call; no SID and no raw data.
         unsafe {
             ReportEventW(
                 self.0,
@@ -173,7 +161,6 @@ impl EventLog {
 
 impl Drop for EventLog {
     fn drop(&mut self) {
-        // SAFETY: opened by RegisterEventSourceW, closed once.
         unsafe { DeregisterEventSource(self.0) };
     }
 }

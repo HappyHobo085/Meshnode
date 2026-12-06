@@ -76,20 +76,17 @@
     before = null;
   }
 
-  // The countdown ticks once a second while the invite is live.
   $effect(() => {
     if (phase !== "waiting") return;
     const id = setInterval(() => (nowMs = now()), 1000);
     return () => clearInterval(id);
   });
 
-  // Success: a member id that wasn't there when the invite was made (seen through the poll).
   $effect(() => {
     const list = $members;
     untrack(() => {
       if (!invite || joined) return;
       if (before === null) {
-        // Members weren't loaded yet when the invite was made: start from this list.
         if (list.length > 0) before = new Set(list.map((m) => m.id));
         return;
       }
@@ -294,7 +291,6 @@
     font-weight: var(--fw-semibold);
   }
 
-  /* Role: two choice tiles. The native radio stays (keyboard, screen readers), drawn small. */
   .roles {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
@@ -335,7 +331,6 @@
     color: var(--ink-2);
   }
 
-  /* Expiry: a segmented control built from radios. */
   .segments {
     display: inline-flex;
     justify-self: start;
@@ -391,7 +386,6 @@
     color: var(--ink-2);
   }
 
-  /* The live invite: the QR on its own white tile (scanners want dark-on-light in both themes). */
   :global(.card.invite) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

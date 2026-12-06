@@ -260,7 +260,6 @@ impl NodeHandle {
             return Err(NodeError::NotEffective);
         }
         let conn = self.inner.peers.connect_within(peer, alpn, limit).await?;
-        // Closed with `REMOVED` if the peer stops being effective.
         self.inner.extra_conns.track(conn.clone());
         Ok(conn)
     }
@@ -337,8 +336,6 @@ pub(crate) async fn supervise<F, Fut>(
 {
     let mut delay = timings.backoff_min;
     loop {
-        // Aborting this supervisor (a timed-out shutdown) drops the guard, which aborts
-        // the inner task too, so nothing it holds (the store) outlives the abort.
         let mut task = AbortOnDrop(tokio::spawn(make()));
         match (&mut task.0).await {
             Ok(()) => return,
@@ -459,8 +456,6 @@ pub(crate) async fn start(
         .await
         .map_err(join_err)??;
     let g = genesis.clone();
-    // The scope is set right after the open, before anything can write or serve a diff
-    // (the store is `Full` until then).
     let (store, snap) = tokio::task::spawn_blocking(move || {
         let store = CoreStore::open(&path, mesh, k, wall)?;
         let snap = MembershipSnapshot::load(&store, &g)?;
@@ -485,11 +480,6 @@ pub(crate) async fn start(
         .map_err(join_err)??;
     let invites = Arc::new(Mutex::new(invites));
     let acc = Arc::new(MeshAcceptor::new(genesis.clone()));
-    // Spec §7: a re-bootstrap is due at open if one was interrupted. A stale store is not
-    // reset at open: only once a Full peer that is not stale is there to restore from
-    // (a session then ends with `SessionEnd::Stale`; sub-spec 8a ruling C1). A removed
-    // node has nothing to rebuild (an interrupted run is dropped). Serving is paused
-    // before any session starts.
     let removed_self = snap.removed_by(&me).is_some();
     let dir = cfg.data_dir.clone();
     let pending = tokio::task::spawn_blocking(move || read_rebootstrap(&dir))
@@ -500,7 +490,6 @@ pub(crate) async fn start(
         remove_rebootstrap(&cfg.data_dir)?;
     }
     let rebootstrap_due = !removed_self && pending.is_some();
-    // The remembered peers of a resumed run: the emptied store holds no addresses.
     let resume_peers: Vec<(NodeId, NodeAddrBytes)> = pending
         .filter(|_| rebootstrap_due)
         .map(|f| f.peers)
@@ -516,9 +505,6 @@ pub(crate) async fn start(
     let lose_events = Arc::new(AtomicBool::new(false));
     let signout = Arc::new(SignOut::default());
     let (stale_tx, stale_rx) = mpsc::channel(16);
-    // A resumed role upgrade announces what the store is (Partial) until the resumed run's
-    // reset sets `rebuild_full`; `Hello`s before that belong to the old epoch and never
-    // earn the rebuild's pull credit.
     let pulls = Arc::new(crate::sync::FullPulls::default());
 
     if let Some(ms) = store.call_raw(|s| Ok(s.clock_floor_ahead_ms())).await? {
@@ -583,7 +569,6 @@ pub(crate) async fn start(
             Gate::new(SyncHandler(peers.clone()), membership_rx.clone())
                 .with_provisional(peers.provisional()),
         )
-        // Gated like `sync/1`: only members learn this node's versions.
         .accept(
             ALPN_VERSION,
             Gate::new(VersionHandler::new(&version), membership_rx.clone())
@@ -593,7 +578,6 @@ pub(crate) async fn start(
             iroh_blobs::ALPN,
             Gate::new(blobs.protocol(), membership_rx.clone()),
         )
-        // Not gated: a joiner is not a member yet.
         .accept(ALPN_JOIN, JoinHandler(join.clone()));
     let extra_conns = ExtraConns::new(membership_rx.clone());
     for (alpn, handler) in &cfg.extra_protocols {
@@ -623,7 +607,6 @@ pub(crate) async fn start(
         signout: signout.clone(),
         rebootstrapping: serve_paused.clone(),
     };
-    // Subscribed before the first rescan starts any peer, so no round is missed.
     let mut first_rx = Some(events.subscribe());
     let mut reactor = Reactor::new(rctx.clone());
     reactor.rescan_logged(false).await;
@@ -635,7 +618,6 @@ pub(crate) async fn start(
     let t = cfg.timings.clone();
     let c = cancel.clone();
     tasks.spawn(supervise("reactor", cancel.clone(), t.clone(), move || {
-        // The first run keeps the startup rescan's state; a restart starts afresh.
         let r = reactor.take().unwrap_or_else(|| Reactor::new(rctx.clone()));
         r.run(c.clone())
     }));
@@ -706,7 +688,6 @@ pub(crate) async fn start(
         c,
         inner.cfg.timings.clone(),
         move || {
-            // A restart after a panic checks again whether a re-bootstrap is due.
             crate::rebootstrap::driver(i.clone(), stale.clone(), due.take().unwrap_or(true))
         },
     ));
@@ -739,10 +720,6 @@ impl Node {
         let node = start(cfg, key, genesis, Vec::new()).await?;
         let store = node.store().clone();
         let r = async {
-            // A new mesh's founder holds all of it: it starts Fresh (sub-spec 8a C1c), so
-            // the members it brings in become Fresh through it. Without this no node of a
-            // new mesh would ever be Fresh (an Empty pair stays Empty) and staleness would
-            // never apply.
             store.call_raw(|s| s.mark_full_sync(0)).await?;
             store
                 .set_add(MESH_NS, MEMBERS, member_bytes(&me, Role::Host).to_vec())
@@ -819,7 +796,6 @@ impl Node {
         if busy() {
             return Err(NodeError::Rebootstrapping);
         }
-        // No re-bootstrap can start its reset meanwhile.
         let _one_at_a_time = inner.rebootstrap.lock().await;
         if busy() {
             return Err(NodeError::Rebootstrapping);
@@ -831,7 +807,6 @@ impl Node {
         let declared = inner
             .store
             .call_raw(move |s| {
-                // A session decides on a reset (and pauses serving) under the same lock.
                 let _decide = pulls.decide();
                 if paused.load(Ordering::SeqCst) {
                     return Ok(Err(NodeError::Rebootstrapping));
@@ -949,13 +924,11 @@ impl Node {
     /// call counts once it completes; a peer that disconnects counts as done (not as a
     /// round). `timed_out` is also true when the node is shut down with peers pending.
     pub async fn wake(&self, limit: Duration) -> WakeOutcome {
-        // A huge `limit` must not overflow: about 30 years is "forever".
         let now = Instant::now();
         let deadline = now
             .checked_add(limit)
             .or_else(|| now.checked_add(Duration::from_secs(30 * 365 * 24 * 3600)))
             .unwrap_or(now);
-        // Subscribed before anything starts, so no completion is missed.
         let rx = self.inner.events.subscribe();
         let peers = &self.inner.peers;
         let pending = peers.round_marks();
@@ -1040,7 +1013,6 @@ impl Node {
     /// snapshot shows it, so `members()` reads its own write. A timeout or shutdown is not an
     /// error: the store write already succeeded.
     async fn write_info_and_wait(&self, id: NodeId, info: MemberInfo) -> Result<(), NodeError> {
-        // Subscribe before the write so the reactor's update cannot be missed.
         let mut rx = self.inner.membership.subscribe();
         self.store()
             .set(MESH_NS, &info_key(&id), encode_info(&info))
@@ -1070,7 +1042,7 @@ impl Node {
     /// file, so the data directory can be opened again once this returns.
     pub async fn shutdown(self) {
         let inner = self.inner.clone();
-        drop(self); // cancels the node's token
+        drop(self);
         let mut tasks = std::mem::take(&mut *lock(&inner.tasks));
         let all = async { while tasks.join_next().await.is_some() {} };
         if timeout(STOP_TIMEOUT, all).await.is_err() {
@@ -1084,21 +1056,15 @@ impl Node {
             Ok(Err(e)) => warn!(error = %e, "router shutdown failed"),
             Err(_) => warn!("router shutdown timed out"),
         }
-        // The router already asked the blobs handler to stop; make sure the store is closed.
         if timeout(STOP_TIMEOUT, inner.blobs.shutdown()).await.is_err() {
             warn!("blob store shutdown timed out");
         }
         let mut store = inner.store.raw().clone();
         drop(inner);
-        // A blocking store call still in flight (its caller was dropped) holds the store open
-        // until it returns. Wait to hold the last reference and close the store here: the
-        // file lock is released only once the database's drop has finished, and a strong
-        // count of 0 seen from a `Weak` would not wait for a drop running on another thread.
         let deadline = Instant::now() + RELEASE_TIMEOUT;
         loop {
             match Arc::try_unwrap(store) {
                 Ok(s) => {
-                    // Closing flushes the file: off the async runtime.
                     if tokio::task::spawn_blocking(move || drop(s)).await.is_err() {
                         warn!("closing the store failed");
                     }
@@ -1193,8 +1159,6 @@ impl Node {
     pub async fn deliver_from(&self, other: &Node) -> Result<(), NodeError> {
         let mine = self.inner.store.call_raw(|s| s.version_vector()).await?;
         let scope = self.scope();
-        // As a session would: served within this node's scope, and a Partial sender's
-        // markers ignored.
         let from_partial = matches!(other.scope(), Scope::Partial(_));
         let (items, theirs) = other
             .inner
@@ -1286,7 +1250,6 @@ mod tests {
                 }
             },
         ));
-        // The factory's clone plus the running task's.
         let deadline = Instant::now() + Duration::from_secs(5);
         while Arc::strong_count(&held) < 3 && Instant::now() < deadline {
             sleep(Duration::from_millis(5)).await;

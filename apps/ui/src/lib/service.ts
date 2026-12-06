@@ -1,4 +1,3 @@
-// Service helpers shared by the Services list, the Service detail sheet and Deploy.
 import type { IconName } from "./design/Icon.svelte";
 import type { LimitsDto, MemberDto, PlacementDto, ServiceDto } from "./api";
 

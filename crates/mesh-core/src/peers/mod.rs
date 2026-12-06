@@ -280,7 +280,6 @@ fn dial_target(
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Every guarded value stays consistent across a panic (plain field writes).
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -477,7 +476,6 @@ impl PeerManager {
     pub fn start_round_all(&self) {
         for slot in self.lock().slots.values() {
             if let Some(tx) = &slot.lock().cmds {
-                // A full queue already holds a pending start.
                 let _ = tx.try_send(SessionCmd::StartRound);
             }
         }
@@ -529,8 +527,6 @@ impl PeerManager {
             let pm = PeerManager(sh);
             let live = pm.connected_ids();
             let cancel = pm.0.cancel.clone();
-            // Once the accepted connection is closed (refused, replaced or ended), only a
-            // live session keeps its peer pending.
             if accepted
                 .as_ref()
                 .is_some_and(|(_, c)| c.close_reason().is_some())
@@ -542,23 +538,19 @@ impl PeerManager {
                     rounds += 1;
                     false
                 } else {
-                    // A peer that disconnected (or stopped being a target) is done.
                     live.contains(id)
                         || accepted.as_ref().is_some_and(|(a, _)| {
                             a == id && pm.metrics(id).is_some_and(|x| Arc::ptr_eq(&x, m))
                         })
                 }
             });
-            // Not held across the wait: the task must not keep the manager alive.
             drop(pm);
             if pending.is_empty() || stop {
                 break;
             }
             let conn = accepted.as_ref().map(|(_, c)| c.clone());
-            // Past the deadline (or on shutdown) one last look, then give up.
             stop = tokio::select! {
                 _ = cancel.cancelled() => true,
-                // The accepted connection closing is no event: look again.
                 () = async {
                     match &conn {
                         Some(c) => drop(c.closed().await),
@@ -683,7 +675,6 @@ impl PeerManager {
     pub(crate) fn accept(&self, conn: Connection) {
         let peer = node_id_of(conn.remote_id());
         let mut st = self.lock();
-        // After cancellation (shutdown has begun) nothing new may start.
         let refuse = st.stopped || self.0.cancel.is_cancelled();
         if refuse || st.blocked.contains(&peer) || peer == self.0.env.me {
             conn.close(SHUTDOWN, b"not accepting");
@@ -691,15 +682,12 @@ impl PeerManager {
         }
         let slot = match st.slots.get(&peer) {
             Some(s) => s.clone(),
-            // Admitted by the gate before the reactor added it as a target.
             None => self.spawn_slot(&mut st, peer, None),
         };
         st.track(conn.clone());
         slot.lock().incoming.push(conn.clone());
         slot.kick.notify_one();
         drop(st);
-        // Recorded only for connections taken (a refused or partitioned peer's redials
-        // returned above and do not reset the silence).
         if self.0.env.catch_up.traffic() {
             debug!("incoming connection after a long silence; catching up");
             self.catch_up(Some((peer, conn)));
@@ -800,7 +788,6 @@ mod tests {
         clock.advance(59_999);
         assert!(!c.traffic(), "silence too short");
         clock.advance(60_000);
-        // A burst in the same silence: only the first event triggers.
         assert!(c.traffic());
         assert!(!c.traffic());
         clock.advance(10);
@@ -815,7 +802,6 @@ mod tests {
         assert!(!c.traffic(), "a backwards step is no silence");
         clock.set(0);
         assert!(!c.traffic());
-        // Silence counts again from the stepped-back time.
         clock.advance(60_000);
         assert!(c.traffic());
     }
@@ -826,13 +812,11 @@ mod tests {
         let c = CatchUp::new(Arc::new(clock.clone()), None);
         clock.advance(3_600_000);
         assert!(!c.traffic(), "off");
-        // Zero is raised to one second: back-to-back traffic does not trigger.
         c.set(Some(Duration::ZERO));
         clock.advance(999);
         assert!(!c.traffic());
         clock.advance(1_000);
         assert!(c.traffic());
-        // Toggling back off stops it.
         c.set(None);
         clock.advance(3_600_000);
         assert!(!c.traffic());

@@ -59,7 +59,6 @@ async function mount() {
 }
 
 it("no_daemon_actions", async () => {
-  // Run without installing: "Starting…", then Home once a poll succeeds.
   let started!: () => void;
   api.desktop.daemonRunUser.mockImplementation(
     () =>
@@ -118,7 +117,6 @@ it("no_daemon_run_that_never_answers_points_at_the_log", async () => {
 
 it("no_daemon_without_meshd_offers_locate", async () => {
   api.desktop.locateMeshd.mockResolvedValueOnce(null);
-  // The dialog is opened (and its choice checked and saved) in Rust: the page never names a path.
   api.desktop.locateMeshdDialog.mockResolvedValue(String.raw`D:\tools\meshd.exe`);
   await mount();
   expect(screen.getByText(/meshd wasn't found/)).toBeInTheDocument();
@@ -206,7 +204,6 @@ it("no_daemon_without_access_to_the_service_says_to_join_the_group", async () =>
   expect(alert).toHaveTextContent("meshnode group");
   expect(alert).toHaveTextContent("sudo usermod -aG meshnode $USER");
   expect(alert).toHaveTextContent("log in again");
-  // Running or installing here would make a second node beside the service.
   expect(screen.queryByRole("button", { name: "Run without installing" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Install as a service" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Locate meshd…" })).toBeNull();

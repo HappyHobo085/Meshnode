@@ -32,7 +32,6 @@ async fn responder() -> u16 {
                         b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\npong",
                     )
                     .await;
-                // Close politely: unread request bytes would turn the close into a reset.
                 let _ = sock.shutdown().await;
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_secs(1),
@@ -74,14 +73,10 @@ async fn outbound_allowed_vs_denied() {
     let ip = format!("http://127.0.0.1:{port}/");
     let localhost = format!("http://localhost:{port}/");
 
-    // Allowed: the upstream response is relayed.
     let allow = format!("127.0.0.1:{port}");
     assert_eq!(fetch(&rt, &svc, &ip, &[&allow]).await, "200 pong");
-    // An empty allowlist denies everything.
     assert_denied(&fetch(&rt, &svc, &ip, &[]).await);
-    // The name and the address are different destinations.
     assert_denied(&fetch(&rt, &svc, &localhost, &[&allow]).await);
-    // So are different ports, and an entry without a port never matches an explicit one.
     let other = format!("127.0.0.1:{}", port.wrapping_add(1));
     assert_denied(&fetch(&rt, &svc, &ip, &[&other]).await);
     assert_denied(&fetch(&rt, &svc, &ip, &["127.0.0.1"]).await);

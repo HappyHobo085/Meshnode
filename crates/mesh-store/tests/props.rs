@@ -44,9 +44,7 @@ fn cases() -> u32 {
         .unwrap_or(256)
 }
 
-// ---------------------------------------------------------------------------------------
 // Writers
-// ---------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
 enum Write {
@@ -171,9 +169,7 @@ fn in_order(ops: &[SignedOp]) -> Vec<SignedOp> {
     v
 }
 
-// ---------------------------------------------------------------------------------------
 // Readers
-// ---------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
 enum Step {
@@ -439,9 +435,7 @@ fn reference_at(dir: &Path, now: u64, ops: &[SignedOp], finish: impl FnOnce(&S))
     dump(&s)
 }
 
-// ---------------------------------------------------------------------------------------
 // Properties
-// ---------------------------------------------------------------------------------------
 
 type ConvergenceCase = (Vec<u64>, Vec<Action>, Vec<Vec<Step>>);
 
@@ -460,8 +454,6 @@ fn convergence_strategy() -> impl Strategy<Value = ConvergenceCase> {
                 },
             )
         };
-        // Reader 0 is delivered every op; the others only a random part of them, so the
-        // rest must reach them through (partial and final) catch-ups.
         let first = one(false);
         let rest = prop::collection::vec(one(true), m - 1);
         (Just(offsets), Just(script), first, rest).prop_map(|(o, s, first, mut rest)| {
@@ -476,8 +468,6 @@ type CompactionCase = (Vec<u64>, Vec<Action>, Vec<Step>, Vec<Step>);
 fn compaction_strategy() -> impl Strategy<Value = CompactionCase> {
     script_strategy(2..=5).prop_flat_map(|(offsets, script)| {
         let n = script.len();
-        // Reader 0 compacts; reader 1 gets part of the ops directly and the rest by
-        // pulling from reader 0 (receiving its `Covered` markers).
         let compacting = schedule_strategy(
             n,
             ScheduleSpec {
@@ -559,10 +549,8 @@ proptest! {
         let ops = run_writers(dir.path(), &offsets, &script);
         let want = reference(dir.path(), &ops, |_| {});
         let rs = readers(dir.path(), 2);
-        // Reader 1 only ever pulls from reader 0; reader 0 never pulls.
         let _ = run_schedules(&rs, &[compacting, catching_up], &ops, &|_, _| 0, &|_, _| {});
         prop_assert_eq!(&dump(&rs[0].store), &want, "compacting reader");
-        // Catch reader 1 up from reader 0 only.
         let mut settled = false;
         for _ in 0..MAX_ROUNDS {
             if pull(&rs[1].store, &rs[0].store, usize::MAX, false) == 0 {
@@ -606,9 +594,7 @@ proptest! {
     }
 }
 
-// ---------------------------------------------------------------------------------------
 // Tombstone GC
-// ---------------------------------------------------------------------------------------
 
 /// How a reader of the GC property records full syncs.
 #[derive(Clone, Copy, Debug)]
@@ -781,8 +767,6 @@ fn gc_case(case: GcCase) -> Result<usize, TestCaseError> {
         }
     }
 
-    // Past the TTL for every op of A by HLC (writer clocks run up to ~1 s ahead of `T0`)
-    // and by arrival (readers received them at `T0`).
     let jump = TOMBSTONE_TTL_MS + 10_000;
     for c in rs.iter().map(|r| &r.clock).chain(&writers.clocks) {
         c.advance(jump);

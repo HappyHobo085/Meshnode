@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Regenerates the TypeScript bindings of mesh-ui (ts-rs) into apps/ui/src/lib/generated.
-# Always generates into a fresh temp dir, so stale files never survive.
 #   (no args)  replace the generated dir with the fresh output
 #   --check    fail on any added, removed or changed file versus the generated dir
 set -euo pipefail
@@ -17,7 +15,6 @@ if [ -z "$(ls -A "$TS_RS_EXPORT_DIR")" ]; then
   exit 1
 fi
 if [ "${1:-}" = "--check" ]; then
-  # Same line endings on every platform (.gitattributes pins the committed files to LF).
   find "$TS_RS_EXPORT_DIR" -type f -exec sed -i 's/\r$//' {} +
   if [ ! -d "$DEST" ]; then
     echo "$DEST is missing" >&2

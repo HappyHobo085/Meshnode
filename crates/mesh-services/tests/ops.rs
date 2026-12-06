@@ -53,7 +53,6 @@ async fn deploy_wasm_writes_manifest_v1_then_v2() {
     assert_eq!(module, *blake3::hash(&wasm).as_bytes());
     assert_eq!(manifest(&node, "web").await, Some(m1));
     assert!(node.blobs().has(module.into()).await.unwrap());
-    // The default config caches compiled components under `<data>/services/cache`.
     let cached = std::fs::read_dir(d.path().join("services").join("cache"))
         .unwrap()
         .filter_map(Result::ok)
@@ -99,7 +98,6 @@ async fn garbage_bytes_rejected() {
         Vec::new(),
         vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a],
         core_module,
-        // A valid component that imports outside the world.
         fixture("bad"),
     ];
     let pins = node.blobs().pins().await.unwrap();
@@ -136,7 +134,6 @@ async fn oversized_module_rejected() {
     assert_eq!(manifest(&node, "big").await, None);
     assert_eq!(node.blobs().pins().await.unwrap(), pins);
 
-    // A manifest naming an oversized module (from elsewhere) fails there without loading it.
     let big = node
         .blobs()
         .add_bytes(Bytes::from(vec![0u8; (64 << 20) + 1]))
@@ -229,7 +226,6 @@ async fn manifest_validation_rejects_bad_values() {
             .await,
         Err(ServicesError::InvalidManifest(_))
     ));
-    // Bad deploy options are caught before any blob is stored.
     let pins = node.blobs().pins().await.unwrap();
     let opts = DeployOpts {
         limits: bad_limits,
@@ -241,7 +237,6 @@ async fn manifest_validation_rejects_bad_values() {
         Err(ServicesError::InvalidManifest(_))
     ));
     assert_eq!(node.blobs().pins().await.unwrap(), pins);
-    // Nothing changed.
     assert_eq!(manifest(&node, "web").await, Some(m));
     assert!(matches!(
         svc.set_limits("ghost", Limits::default()).await,
@@ -297,7 +292,6 @@ async fn undeploy_deletes_manifest_keeps_data() {
         svc.set_placement("web", Placement::AllHosts).await,
         Err(ServicesError::NotFound)
     ));
-    // Redeploying starts again at version 1.
     let m = svc
         .deploy_wasm("web", Bytes::from(fixture("echo")), DeployOpts::default())
         .await
@@ -316,11 +310,9 @@ async fn purge_bumps_generation() {
     assert_eq!(data_ns("web", 1), "web.1");
     store.set("web", "k", b"v".to_vec()).await.unwrap();
 
-    // Purge is allowed whether or not the service is deployed.
     svc.purge("web").await.unwrap();
     assert_eq!(current_generation(store, "web").await.unwrap(), 1);
     assert_eq!(store.get("web", "k").await.unwrap(), None);
-    // The new namespace is empty and writable through the adapter.
     let kv = ServiceKv::new(store.clone(), data_ns("web", 1));
     assert_eq!(kv.get("k").await.unwrap(), None);
     kv.set("k", b"new".to_vec()).await.unwrap();
@@ -389,10 +381,6 @@ async fn service_kv_error_mapping() {
     let kv = ServiceKv::new(b.store().clone(), "web".into());
     kv.set("k", b"v".to_vec()).await.unwrap();
 
-    // b signs itself out, so the removal record is its own. Removing b from a would race:
-    // a may close b with `REMOVED` before the record syncs, and b then stays
-    // `RefusedAsRemoved` with writes still allowed (node-core spec §3.3), which is not what
-    // this test checks.
     b.remove(b.node_id()).await.unwrap();
     wait_until("b shows its own sign-out", T, || {
         matches!(b.status(), NodeStatus::Removed { .. })

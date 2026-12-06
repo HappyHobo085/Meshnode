@@ -65,7 +65,6 @@ it("join_scan_only_on_android", async () => {
   api.platform.mockResolvedValue("android");
   render(Join);
   expect(await screen.findByRole("button", { name: "Scan QR code" })).toBeInTheDocument();
-  // The paste box is one tap away.
   expect(screen.queryByLabelText("Invite")).toBeNull();
   await fireEvent.click(screen.getByRole("button", { name: "Paste instead" }));
   expect(screen.getByLabelText("Invite")).toBeInTheDocument();

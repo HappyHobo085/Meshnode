@@ -33,7 +33,6 @@ impl PeerVersion {
     }
 
     pub fn to_json(&self) -> Vec<u8> {
-        // Serializing a struct of strings and integers cannot fail.
         serde_json::to_vec(self).unwrap_or_default()
     }
 
@@ -78,7 +77,6 @@ mod tests {
         assert!(v(1, 1).compatible_with(&v(1, 1)));
         assert!(!v(1, 1).compatible_with(&v(2, 1)), "sync differs");
         assert!(!v(1, 1).compatible_with(&v(1, 2)), "store_schema differs");
-        // Only sync and the schema decide: the product and other protocols do not.
         let mut other = v(1, 1);
         other.product = "9.9.9".into();
         other.protocols.insert("join".into(), 7);

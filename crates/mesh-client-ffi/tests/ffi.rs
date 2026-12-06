@@ -232,7 +232,6 @@ impl MeshClientListener for Collect {
 async fn ffi_join_invalid_ticket_maps_error() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("client");
-    // The real constructors: both fail before any node starts.
     let err = MeshClient::join(dir_str(&dir), "not a ticket".into(), opts())
         .await
         .err()
@@ -244,7 +243,6 @@ async fn ffi_join_invalid_ticket_maps_error() {
         .err()
         .expect("open on an empty dir");
     assert_eq!(err, MeshClientError::NotJoined);
-    // A missing dir is not created.
     let err = MeshClient::open(dir_str(&dir), opts()).await.err().unwrap();
     assert_eq!(err, MeshClientError::NotJoined);
     assert!(!dir.exists());
@@ -271,7 +269,6 @@ async fn ffi_request_roundtrip() {
         "{:?}",
         resp.headers
     );
-    // A request that cannot be built is answered locally.
     let mut bad = get("/");
     bad.method = "BAD METHOD".into();
     let resp = c.clone().request(SITE.into(), bad).await.unwrap();
@@ -282,7 +279,6 @@ async fn ffi_request_roundtrip() {
         .await
         .unwrap();
     assert_eq!(resp.status, 400);
-    // A POST body goes through (a static site refuses it, which is still a response).
     let post = MeshRequest {
         method: "POST".into(),
         body: b"hello".to_vec(),
@@ -296,8 +292,6 @@ async fn ffi_request_roundtrip() {
     assert_eq!(st.id.len(), 64);
     assert!(st.online_hosts >= 1);
     assert!(!st.removed);
-    // The client's own member record arrives by sync, possibly after the requests above
-    // (seen on a slow Windows runner).
     wait_until("self listed", || {
         c.members().unwrap().iter().any(|m| m.id == st.id)
     })
@@ -323,7 +317,6 @@ async fn ffi_request_roundtrip() {
         matches!(err, MeshClientError::InvalidArgument { .. }),
         "{err:?}"
     );
-    // The service is unknown: no host.
     let err = c
         .clone()
         .request("nope".into(), get("/"))
@@ -331,7 +324,6 @@ async fn ffi_request_roundtrip() {
         .unwrap_err();
     assert_eq!(err, MeshClientError::NoHost);
 
-    // Shutdown releases the directory at once and closes the object.
     c.clone().shutdown().await;
     assert_eq!(c.status().unwrap_err(), MeshClientError::Closed);
     assert_eq!(c.members().unwrap_err(), MeshClientError::Closed);
@@ -339,7 +331,7 @@ async fn ffi_request_roundtrip() {
         c.clone().request(SITE.into(), get("/")).await.unwrap_err(),
         MeshClientError::Closed
     );
-    c.clone().shutdown().await; // twice is fine
+    c.clone().shutdown().await;
     let c2 = timeout(T, MeshClient::open_for_test(dir_str(&dir), opts()))
         .await
         .unwrap()
@@ -361,8 +353,6 @@ async fn ffi_listener_receives_events() {
     }))
     .unwrap();
     wait_site(&c).await;
-    // A second deploy is a manifest change the client is told about: a ServicesChanged
-    // sent once the client lists it (not a late one from the first deploy).
     let site = tempfile::tempdir().unwrap();
     std::fs::write(site.path().join("index.html"), "two").unwrap();
     h.svcs
@@ -376,11 +366,9 @@ async fn ffi_listener_receives_events() {
             .contains(&(MeshEvent::ServicesChanged, true))
     })
     .await;
-    // A replaced listener gets nothing more: the host going away (Offline) reaches only
-    // the new one.
     let second = Arc::new(Mutex::new(Vec::new()));
     c.set_listener(Box::new(Collect(second.clone()))).unwrap();
-    sleep(Duration::from_millis(200)).await; // an event already being delivered lands
+    sleep(Duration::from_millis(200)).await;
     let first_len = first.lock().unwrap().len();
     h.shutdown().await;
     wait_until("Offline on the new listener", || {
@@ -394,7 +382,6 @@ async fn ffi_listener_receives_events() {
         "the replaced listener got {:?}",
         &first.lock().unwrap()[first_len..]
     );
-    // Shutdown ends delivery: nothing arrives afterwards, and no listener can be set.
     c.clone().shutdown().await;
     let second_len = second.lock().unwrap().len();
     sleep(Duration::from_millis(300)).await;
@@ -407,8 +394,6 @@ async fn ffi_listener_receives_events() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ffi_listener_failure_does_not_end_delivery() {
-    // A Kotlin listener that throws surfaces in Rust as a panic in `on_event`: it is
-    // caught, and the next events are still delivered.
     let h = Host::start(false).await;
     let root = tempfile::tempdir().unwrap();
     let c = join(&root.path().join("client"), h.invite().await).await;
@@ -487,9 +472,6 @@ async fn ffi_shutdown_ends_a_request_in_flight() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ffi_drop_without_shutdown_releases_the_dir() {
-    // Kotlin never called shutdown: the object is collected on a finalizer thread (no
-    // runtime). The SDK tears the node down on its own runtime (ruling R16), and the
-    // directory can be opened again afterwards.
     let h = Host::start(false).await;
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("client");

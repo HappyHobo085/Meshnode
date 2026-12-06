@@ -32,7 +32,6 @@ async fn compact_job_runs() {
     a.store().set(NS, "k", b"v2".to_vec()).await.unwrap();
     let before = op_count(&a).await;
 
-    // Not yet old enough: compaction keeps the superseded op.
     a.maint_now(MaintJob::Compact).await.unwrap();
     assert_eq!(op_count(&a).await, before, "fresh superseded op is kept");
 
@@ -78,7 +77,6 @@ async fn clock_floor_ahead_event() {
     a.store().set(NS, "k", b"v".to_vec()).await.unwrap();
     a.shutdown().await;
 
-    // Reopened with the wall clock back where it was: the stored floor is 10 min ahead.
     let (cfg, _clock) = test_cfg(d.path(), "a");
     let a = Node::open(cfg).await.unwrap();
     let ms = a.clock_floor_ahead_ms().await.expect("floor is ahead");
@@ -109,7 +107,6 @@ async fn jobs_tick_on_interval() {
     .await;
     assert_eq!(a.store().get(NS, "skewed").await.unwrap(), None);
 
-    // No maint_now: the scheduled retry applies it once A's clock caught up.
     clock_a.advance(TEN_MIN_MS);
     wait_until("scheduled retry applies the op", T, || async {
         a.store().get(NS, "skewed").await.unwrap().as_deref() == Some(&b"v"[..])

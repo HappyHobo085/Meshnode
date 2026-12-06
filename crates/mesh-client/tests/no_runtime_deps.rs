@@ -38,14 +38,11 @@ fn starting_with<'a>(tree: &'a str, banned: &[&str]) -> Vec<&'a str> {
 fn no_runtime_deps() {
     let all = tree(&[]);
     assert!(all.lines().any(|l| l.starts_with("mesh-client")), "{all}");
-    // Nowhere in the tree.
     let bad = starting_with(
         &all,
         &["wasmtime", "mesh-runtime", "mesh-services", "mesh-gateway"],
     );
     assert!(bad.is_empty(), "forbidden dependencies: {bad:?}");
-    // iroh itself pulls hyper in (its HTTP client), so for the server stack only the
-    // crate's own dependencies are checked.
     let direct = tree(&["--depth", "1"]);
     let bad = starting_with(&direct, &["hyper"]);
     assert!(bad.is_empty(), "forbidden direct dependencies: {bad:?}");

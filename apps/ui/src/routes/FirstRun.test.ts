@@ -35,7 +35,6 @@ it("first_run_create_calls_init_with_name", async () => {
   api.init.mockResolvedValue(running({ name: "Desk" }));
   render(FirstRun);
   const name = screen.getByLabelText("Device name");
-  // The platform default arrives first; the user's own name then wins.
   await vi.waitFor(() => expect(name).toHaveValue("DESKTOP-AB12CD"));
   await fireEvent.input(name, { target: { value: "  Desk  " } });
   await fireEvent.click(screen.getByRole("button", { name: "Create mesh" }));

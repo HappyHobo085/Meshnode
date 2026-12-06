@@ -1,8 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// WCAG AA for the text colours the screens use, computed from tokens.css itself, so a
-// token change that drops a pair below 4.5:1 fails here. (Vitest stubs `.css` imports.)
 const css = readFileSync(`${process.cwd()}/src/lib/design/tokens.css`, "utf8");
 
 type Rgba = [number, number, number, number];

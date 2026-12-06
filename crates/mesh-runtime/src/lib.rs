@@ -185,7 +185,6 @@ impl Runtime {
         let acquire = self.shared.in_flight.clone().acquire_owned();
         match tokio::time::timeout_at(deadline.into(), acquire).await {
             Ok(Ok(permit)) => Some(SlotGuard { _permit: permit }),
-            // The semaphore is never closed; a timeout is the only real outcome here.
             Ok(Err(_)) | Err(_) => None,
         }
     }

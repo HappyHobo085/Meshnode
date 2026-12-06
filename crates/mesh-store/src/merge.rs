@@ -59,8 +59,6 @@ pub(crate) fn merge_op(
                 Some(g) => Some(tables::decode("reg", g.value())?),
                 None => None,
             };
-            // Re-merging this origin's current winner (same origin, same seq) is a no-op;
-            // otherwise the live winner would land in `superseded` and later be compacted.
             if old.as_ref().is_some_and(|old| old.seq == b.seq) {
                 return Ok(false);
             }

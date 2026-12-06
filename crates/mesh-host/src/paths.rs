@@ -36,9 +36,6 @@ pub fn write_start_error(data: &Path, message: &str) -> std::io::Result<()> {
             e => std::io::Error::other(e.to_string()),
         },
     )?;
-    // The Windows service's data directory is LocalService/Administrators only; the
-    // message (a version notice, not a secret) must reach `meshd status` and the desktop
-    // app run as a standard user.
     #[cfg(windows)]
     mesh_core::local::grant_read_to_authenticated_users(&path)?;
     Ok(())

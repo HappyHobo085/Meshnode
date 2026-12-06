@@ -126,7 +126,6 @@ impl Owned {
         } = self;
         task.abort();
         let _ = task.await;
-        // Its cached connections and node handle.
         drop(fwd);
         node.shutdown().await;
         drop(lock);
@@ -138,9 +137,6 @@ impl Drop for MeshClient {
         let Some(owned) = self.owned.take() else {
             return;
         };
-        // On the client's own runtime, also from a thread without one (an FFI finalizer).
-        // A runtime that has shut down drops the teardown unpolled: the node then only
-        // cancels its tasks, and the lock is released at once.
         let rt = owned.rt.clone();
         rt.spawn(owned.teardown());
     }
@@ -217,8 +213,6 @@ impl MeshClient {
         }
         std::fs::create_dir_all(dir).map_err(ClientError::io)?;
         let lock = lock_dir(dir)?;
-        // Joined means `mesh.json`. A failed join leaves only `node.key`, which the next
-        // join reuses: the inviter accepts a retry from the same key (ruling R15).
         if read_genesis(dir).map_err(ClientError::node)?.is_some() {
             return Err(ClientError::AlreadyJoined);
         }
@@ -299,7 +293,6 @@ impl MeshClient {
             Ok(Err(ForwardError::Unframeable(e))) => Ok(local(e.status())),
             Ok(Err(ForwardError::Timeout(_))) => Err(ClientError::Timeout),
             Ok(Err(ForwardError::NoHost | ForwardError::NotDeployed)) => {
-                // Removal shows up as no host: say which.
                 self.check_removed()?;
                 Err(ClientError::NoHost)
             }
@@ -390,7 +383,6 @@ impl MeshClient {
     }
 
     fn owned(&self) -> &Owned {
-        // Taken only by `shutdown(self)` and `drop`, after which no method runs.
         self.owned.as_ref().expect("client not shut down")
     }
 

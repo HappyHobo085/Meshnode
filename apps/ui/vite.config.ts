@@ -2,9 +2,6 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { svelteTesting } from "@testing-library/svelte/vite";
 import { defineConfig } from "vitest/config";
 
-// The Tauri shells load `dist/` under a strict CSP (script-src 'self'; style-src 'self';
-// img-src 'self' data:; no remote anything), so the build must emit only external files:
-// no inline scripts, no modulepreload polyfill, no data: fonts.
 export default defineConfig({
   plugins: [svelte(), svelteTesting()],
   publicDir: "static",

@@ -86,8 +86,6 @@ async fn inviter_stays_running_through_joiners_first_sync() {
 
     let ticket = b.invite(Role::Host, TTL).await.unwrap();
     let c = join(dirs[2].path(), "c", ticket).await.unwrap();
-    // Keep changing `_mesh` on C until its first sync completes, so rescans run while B is
-    // still provisional.
     let mut n = 0u32;
     while !c.first_sync_complete() && n < 200 {
         let _ = c.set_info(Some(format!("c{n}")), None).await;
@@ -117,7 +115,6 @@ async fn inviter_stays_running_through_joiners_first_sync() {
 async fn join_via_non_founder_after_founder_removed() {
     let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
     let (ia, b) = mesh_of_two(dirs[0].path(), dirs[1].path()).await;
-    // B is a second host, so removing the founder is allowed.
     b.remove(ia).await.unwrap();
     wait_until("B drops A", T, || async { !effective(&b, ia) }).await;
 
@@ -134,7 +131,6 @@ async fn join_via_non_founder_after_founder_removed() {
             && !effective(&d, ia)
     })
     .await;
-    // D is a client: it replicates only `_mesh` (sub-spec 8a §3).
     assert_eq!(d.scope(), mesh_proto::Scope::client());
     b.store()
         .set("_mesh", "test/k2", b"from b".to_vec())

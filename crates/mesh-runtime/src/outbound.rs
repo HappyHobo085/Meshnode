@@ -43,8 +43,6 @@ impl Outbound {
 }
 
 fn destination(uri: &Uri) -> Option<String> {
-    // Userinfo (`user@host`) is never part of a destination: refuse rather than guess
-    // which host a client would connect to.
     if uri.authority()?.as_str().contains('@') {
         return None;
     }

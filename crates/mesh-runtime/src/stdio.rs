@@ -135,7 +135,6 @@ impl OutputStream for LineSink {
     }
 
     fn flush(&mut self) -> StreamResult<()> {
-        // A flush does not end a line: the rest of it may still be written.
         Ok(())
     }
 

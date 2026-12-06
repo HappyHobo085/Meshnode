@@ -24,7 +24,6 @@
       .catch(() => null)
       .then(suggestedName)
       .then((suggested) => {
-        // Only fill the field if the user hasn't started typing.
         if (name === "") name = suggested;
       })
       .catch(() => {});
@@ -38,7 +37,6 @@
       await api.init(trimmed);
       chosenName.set(null);
       toast("Your mesh is ready");
-      // Wait for the new state, or App would still see "uninitialised" and send us back.
       await refreshNow();
       navigate({ name: "home" }, { replace: true });
     } catch (e) {
@@ -64,8 +62,6 @@
     </p>
   </header>
 
-  <!-- The device's name, with a live preview of the tile your other devices will show. -->
-  <!-- Enter in the name field creates the mesh, like the primary button. -->
   <form
     class="naming"
     onsubmit={(e) => {

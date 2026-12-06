@@ -72,7 +72,6 @@ struct Chunk {
 
 fn plugin_err(e: tauri::plugin::mobile::PluginInvokeError) -> UiError {
     match e {
-        // The plugin rejects with code "invalid" what breaks the upload rules.
         tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => {
             let code = match r.code.as_deref() {
                 Some("invalid") => UiErrorCode::InvalidArgument,

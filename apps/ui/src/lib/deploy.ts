@@ -1,5 +1,3 @@
-// The deploy in flight, kept outside any component: closing the Deploy sheet, starting over
-// or leaving the Services screen must not lose its progress or its outcome.
 import { get, writable } from "svelte/store";
 import {
   api,

@@ -354,7 +354,6 @@ impl Host {
 
     /// Installs the global log subscriber (`<data>/logs`, plus logcat on Android) once.
     fn init_logging(&self, dir: &Path, level: &str) {
-        // The tests' data directories are temporary: no log files are kept open in them.
         if cfg!(feature = "test-hooks") {
             return;
         }
@@ -405,9 +404,6 @@ impl Host {
             if self.test.panic_next.swap(false, Ordering::SeqCst) {
                 panic!("test panic in start");
             }
-            // Under the power lock, so that a concurrent `set_power_state` is not lost.
-            // The policy is the one in meshd.toml (the daemon loaded it); charging and
-            // screen are the platform's last report.
             let power = lock(&self.power);
             if let Some(reported) = *power {
                 daemon.set_power(reported.with_policy(daemon.power_state().policy));
@@ -444,7 +440,6 @@ impl Host {
             admin_socket: false,
             periodic: Periodic::Driven,
             power: Some(sink),
-            // mesh-ffi's version is the product version (scripts/set-version.sh bumps it).
             product_version: env!("CARGO_PKG_VERSION").into(),
         };
         let daemon = Daemon::start_opts(dir.to_owned(), cfg, opts)
@@ -598,7 +593,6 @@ pub async fn start(data_dir: String) -> Result<FfiStatus, FfiError> {
 #[uniffi::export]
 pub async fn stop() {
     let r = on_host(|h| {
-        // Ends the `admin_logs` streams (they watch this), and any start called earlier.
         h.stops.send_modify(|n| *n += 1);
         h.stop()
     })
@@ -692,7 +686,6 @@ pub fn set_power_policy(policy: FfiPowerPolicy) -> Result<(), FfiError> {
         "set_power_policy",
         || {
             let h = host();
-            // Serialised with `set_power_state`, so neither overwrites the other's field.
             let _power = lock(&h.power);
             let daemon = lock(&h.live).clone().ok_or(FfiError::NotRunning)?;
             let state = PowerState {
@@ -810,8 +803,6 @@ pub fn admin_logs(request: Vec<u8>, sink: Arc<dyn FfiLineSink>) {
     };
     let started = catch_unwind(AssertUnwindSafe(|| {
         let h = host();
-        // Subscribe first, then check that no stop began since the daemon was published:
-        // a stop either happened before (refused here) or wakes `stopping` later.
         let mut stopping = h.stops.subscribe();
         let current = *stopping.borrow_and_update();
         let admin = {
@@ -828,7 +819,6 @@ pub fn admin_logs(request: Vec<u8>, sink: Arc<dyn FfiLineSink>) {
             }
         };
         let sink = sink.clone();
-        // A stop ends the stream (a `follow` would otherwise wait for its next line).
         h.rt.spawn(async move {
             let run = AssertUnwindSafe(async {
                 let mut lines = std::pin::pin!(admin.logs_tail(req));

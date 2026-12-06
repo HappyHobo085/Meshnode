@@ -41,7 +41,6 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        // `StoreError::Io` carries redb's DatabaseAlreadyOpen as this text (error.rs).
         Err(StoreError::Io(e)) if e == "database already open" => {
             eprintln!(
                 "{} is open in another process (a running meshd?); stop it first",

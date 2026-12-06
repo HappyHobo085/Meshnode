@@ -67,8 +67,6 @@ fn compactable(tx: &WriteTransaction, k: &[u8; OP_KEY_LEN]) -> Result<bool, Stor
     match &row.op.body.payload {
         Payload::SetAdd { .. } => Ok(row.invalid),
         Payload::Set { ns, key, .. } => {
-            // Defensive: the merge guard keeps a current winner out of `superseded`, but
-            // compaction must never delete the op a `reg` row points at.
             let reg = tx.open_table(REG)?;
             if let Some(g) = reg.get(keys::reg_key(ns, key, &origin).as_slice())? {
                 let cur: RegRow = tables::decode("reg", g.value())?;
@@ -173,13 +171,10 @@ impl<W: WallClock> Store<W> {
             return Ok(0);
         }
 
-        // Keyed by `ns ‖ 0 ‖ key ‖ 0`.
         let mut doomed: BTreeMap<Vec<u8>, Doomed> = BTreeMap::new();
         {
             let reg = tx.open_table(REG)?;
             scan_reg_winners(&reg, &[], &[], |ns, key, origin, row| {
-                // Ordered tombstones are never GC'd (R14): a later write that loses to
-                // their order would win on a replica that GC'd and lose on one that did not.
                 if row.value.is_none() && row.order.is_empty() && row.hlc.ms() < cutoff {
                     let mut g = Vec::with_capacity(ns.len() + key.len() + 2);
                     g.extend_from_slice(ns);
@@ -207,9 +202,6 @@ impl<W: WallClock> Store<W> {
                 Ok(true)
             })?;
         }
-        // Old by arrival too (R14): a tombstone received less than the TTL ago may not
-        // have reached the other replicas yet. A winner without an op row (never expected)
-        // is kept.
         {
             let ops = tx.open_table(OPS)?;
             let mut young = Vec::new();
@@ -231,14 +223,6 @@ impl<W: WallClock> Store<W> {
             return Ok(0);
         }
 
-        // The ops of each doomed key that go with it, without scanning `ops`: every op of
-        // a key is either its origin's current `reg` row (valid) or has a `superseded`
-        // entry (a valid op that lost or was replaced, or an invalid op, Ruling R9), until
-        // compaction deletes both together. So the key's `reg` rows give the winners, and
-        // one pass over `superseded` (decoding only those ops) gives the rest. The cost is
-        // O(rows of the doomed keys + |superseded|); `superseded` holds only ops superseded
-        // within the last SETTLE_MS plus ops compaction may never delete (invalid ops above
-        // their origin's vv).
         {
             let reg = tx.open_table(REG)?;
             for (g, d) in doomed.iter_mut() {
@@ -275,7 +259,6 @@ impl<W: WallClock> Store<W> {
                 if row.invalid
                     && merge::beats((order, b.hlc, b.origin), (&d.order, d.hlc, d.origin))
                 {
-                    // Would win if a raised cutoff re-validated it: keep.
                     continue;
                 }
                 if b.origin == self.node && synced_seq.is_none_or(|s| b.seq > s) {
@@ -366,7 +349,6 @@ impl<W: WallClock> Store<W> {
                 out.expired.push(row.op);
                 continue;
             }
-            // Seqs are ascending and above `synced`, so `seq - 1 >= prev` here.
             if seq != prev.saturating_add(1) {
                 out.items.push(SyncItem::Covered {
                     origin: self.node,
@@ -443,8 +425,6 @@ impl<W: WallClock> Store<W> {
         }
         let mut out = Vec::with_capacity(live.len());
         for k in live {
-            // The clock ticks past every observed HLC, so the same order with a newer
-            // HLC always beats the current winner.
             if let Some(e) = self.get_entry(ns, &k)?
                 && e.value.is_some()
             {
@@ -514,7 +494,6 @@ mod tests {
         let clock = ManualClock::new(10_000);
         let s = open(dir.path(), 1, &clock);
         s.set("s", "k", b"1").unwrap();
-        // Corrupt state the merge guard should prevent: the winner listed as superseded.
         {
             let tx = s.db.begin_write().unwrap();
             tx.open_table(SUPERSEDED)
@@ -560,7 +539,6 @@ mod tests {
         clock.advance(1);
         assert_eq!(s.compact().unwrap(), 1);
         assert!(!has_op(&s, &xid, 1));
-        // Seq 3 is above vv[x]: its absence would not be reported as covered.
         assert!(has_op(&s, &xid, 3));
         let items = s.diff_since(&VersionVector::default(), 10).unwrap();
         assert_eq!(
@@ -636,7 +614,6 @@ mod tests {
         clock.advance(SETTLE_MS - 1);
         assert_eq!(s.compact().unwrap(), 0);
         clock.advance(1);
-        // An invalid SetAdd was never merged, so it is compacted too.
         assert_eq!(s.compact().unwrap(), 1);
         assert!(!has_op(&s, &xid, 1));
         assert!(!has_superseded(&s, &xid, 1));
@@ -666,7 +643,6 @@ mod tests {
         let y = SigningKey::from_bytes(&[3; 32]);
         let yid = NodeId(y.verifying_key().to_bytes());
         set_removed(&s, &xid, 0);
-        // y's tombstone (hlc 5000) is the winner; x's invalid ops straddle it.
         assert_eq!(
             s.apply(hand(&y, 1, 5_000, set_k(None)), &All).unwrap(),
             Outcome::Applied
@@ -681,17 +657,14 @@ mod tests {
                 .unwrap(),
             Outcome::Ignored
         );
-        // Received at 10_000: exactly TTL old by arrival is not yet old enough.
         clock.advance(TOMBSTONE_TTL_MS);
         assert_eq!(s.gc().unwrap(), 0);
         clock.advance(1);
         assert_eq!(s.gc().unwrap(), 1);
         assert!(s.get_entry("s", "k").unwrap().is_none());
         assert!(!has_op(&s, &yid, 1));
-        // Loses to the GC'd tombstone: could only resurrect k, so it goes.
         assert!(!has_op(&s, &xid, 1));
         assert!(!has_superseded(&s, &xid, 1));
-        // Would beat the tombstone if re-validated: kept (compaction ages it).
         assert!(has_op(&s, &xid, 2));
         assert!(has_superseded(&s, &xid, 2));
     }

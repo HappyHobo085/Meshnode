@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Verifies the single Meshnode product version across the six files that carry it:
-#   apps/meshd/Cargo.toml, crates/mesh-ffi/Cargo.toml (the Android host library), apps/{desktop,android}/src-tauri/{Cargo.toml,tauri.conf.json}
-#
-#   check-version.sh [root]    print the version and exit 0 when all six agree; otherwise
-#                              exit 1 naming each file that differs from apps/meshd/Cargo.toml
-#   check-version.sh --self-test   exercise the check on a temp copy of the tree
-#
-# `root` defaults to the repo root. set-version.sh writes the files this script checks.
 set -euo pipefail
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -20,7 +12,6 @@ FILES=(
   apps/android/src-tauri/tauri.conf.json
 )
 
-# version_of <file>: the [package] version of a Cargo.toml, or the top-level "version" of a json.
 version_of() {
   case "$1" in
     *.toml) awk '/^\[/ { in_pkg = ($0 == "[package]") } in_pkg && /^version[ ]*=/ { gsub(/^[^"]*"|".*$/, ""); print; exit }' "$1" ;;

@@ -136,7 +136,6 @@ async fn random_write(n: &Node, rng: &mut StdRng, side: &str, i: usize) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_push_latency() {
-    // Rounds never come on their own: only live push can deliver.
     let Mesh {
         nodes, dirs: _d, ..
     } = mesh(2, |c| c.timings.sync_interval = Duration::from_secs(3600)).await;
@@ -175,7 +174,6 @@ async fn split_and_heal() {
     assert!(online(b, ic) && online(c, ib), "B and C stay connected");
 
     let mut rng = StdRng::seed_from_u64(0x5eed);
-    // The same five keys are written on both sides first, then 45 random ops each.
     for k in 0..5 {
         a.store()
             .set(NS, &format!("s{k}"), b"a".to_vec())
@@ -193,7 +191,6 @@ async fn split_and_heal() {
         random_write(bc, &mut rng, "bc", i).await;
     }
 
-    // Nothing crossed the split.
     assert_ne!(entry(a, "s0").await, entry(b, "s0").await, "split held");
 
     a.heal();
@@ -311,7 +308,6 @@ async fn oversized_batch_closes_session() {
         .unwrap();
     converged(&[a, b], T).await;
 
-    // 257 genuine ops of B in one `Ops` message: one over the limit.
     let ops: Vec<_> = b
         .store()
         .call(move |s| s.diff_since(&VersionVector::default(), 1000))
@@ -336,7 +332,6 @@ async fn oversized_batch_closes_session() {
     })
     .await;
 
-    // B reconnects with backoff and replication resumes.
     wait_until("B reconnected", T, || async {
         online(a, ib) && online(b, ia)
     })
@@ -364,7 +359,6 @@ async fn skew_deferred_then_applied() {
     put(b, "skewed", "v").await;
     wait_until("A defers B's op", T, || async { pending_len(a).await >= 1 }).await;
     assert_eq!(val(a, "skewed").await, None, "deferred op not visible");
-    // Still too far ahead: a retry leaves it pending.
     a.maint_now(MaintJob::RetryPending).await.unwrap();
     assert_eq!(val(a, "skewed").await, None, "still deferred");
     assert!(pending_len(a).await >= 1);

@@ -124,7 +124,6 @@ async fn trio() -> Trio {
     let (cfg_a, ca) = test_cfg(dirs[0].path(), "a");
     let (cfg_b, cb) = test_cfg(dirs[1].path(), "b");
     let (cfg_c, cc) = test_cfg(dirs[2].path(), "c");
-    // One shared starting time ("day 0").
     let day0 = cb.now();
     ca.set(day0);
     cc.set(day0);
@@ -188,12 +187,10 @@ async fn stale_scenario(t: &Trio) -> u64 {
         }
     };
 
-    // 1. B writes n/k = b; converged.
     b.store().set(NS, "k", b"b".to_vec()).await.unwrap();
     converged(&[a, b, c], T).await;
     all_own_ops_synced(a).await;
 
-    // 2. A is cut off and writes n/k = a above its synced seq.
     a.partition(&[ib, ic]);
     b.partition(&[ia]);
     c.partition(&[ia]);
@@ -205,7 +202,6 @@ async fn stale_scenario(t: &Trio) -> u64 {
     a.store().set(NS, "k", b"a".to_vec()).await.unwrap();
     assert!(vv_of(a, ia).await > s, "A's edit is unsynced");
 
-    // 3. Day 1: B deletes n/k. B and C keep syncing (never stale) up to day 92.
     set_day(1);
     b.store().delete(NS, "k").await.unwrap();
     wait_until("C holds the tombstone", T, || async {
@@ -228,7 +224,6 @@ async fn stale_scenario(t: &Trio) -> u64 {
         assert_eq!(e, None, "tombstone GC'd");
     }
 
-    // 4. Day 92: A writes a recent edit.
     a.store().set(NS, "recent", b"1".to_vec()).await.unwrap();
     s
 }
@@ -301,7 +296,6 @@ async fn rebootstrap_resumes_after_crash() {
     t.a.crash_after_reset();
     heal_all(&t).await;
 
-    // The node stops itself right after step 3: export persisted, store reset.
     wait_until("A crashed after the reset", T, || async {
         t.a.is_stopped()
     })
@@ -326,7 +320,6 @@ async fn rebootstrap_resumes_after_crash() {
         dirs: _d,
     } = t;
     timeout(T, a.shutdown()).await.expect("shutdown timed out");
-    // Reopen on the same clock; retry while the store file is still being released.
     let deadline = Instant::now() + T;
     let a = loop {
         let mut cfg = test_cfg(&dir, "a").0;
@@ -341,8 +334,6 @@ async fn rebootstrap_resumes_after_crash() {
         }
     };
 
-    // No hints: the resumed run dials the peers remembered in rebootstrap.bin (discovery is
-    // off and the reset store holds no addresses).
     wait_until("the resumed re-bootstrap completes", T, || async {
         a.status() == NodeStatus::Running && !rebootstrap_pending(&dir).unwrap()
     })
@@ -377,7 +368,6 @@ async fn stuck_on_c() -> StuckOnC {
     let cfg_c = test_cfg(dirs[2].path(), "c").0;
     let (ia, ic) = (id_of_dir(dirs[0].path()), id_of_dir(dirs[2].path()));
 
-    // B founds the mesh and records A and C as members.
     let b = Node::create_mesh(cfg_b).await.unwrap();
     let ib = b.node_id();
     for id in [ia, ic] {
@@ -389,7 +379,6 @@ async fn stuck_on_c() -> StuckOnC {
     let genesis = read_genesis(dirs[1].path()).unwrap().unwrap();
     let hint = vec![(ib, own_addr(&b).await)];
 
-    // C syncs with B (so it knows A as a member), then loses B before A ever writes.
     let c = Node::start_member_for_test(cfg_c, genesis.clone(), hint.clone())
         .await
         .unwrap();
@@ -397,8 +386,6 @@ async fn stuck_on_c() -> StuckOnC {
         vv_of(&c, ib).await == vv_of(&b, ib).await && vv_of(&b, ic).await > 0
     })
     .await;
-    // C must be Fresh (a full round with B done), or stale A would not reset on meeting
-    // it (sub-spec 8a C1c: only a Fresh Full peer triggers a reset).
     wait_until("C full-synced", T, || async {
         last_full_sync(&c).await.is_some()
     })
@@ -410,7 +397,6 @@ async fn stuck_on_c() -> StuckOnC {
     })
     .await;
 
-    // A syncs with B only, then goes offline: only B holds A's synced ops.
     let a = Node::start_member_for_test(cfg_a, genesis, hint)
         .await
         .unwrap();
@@ -432,7 +418,6 @@ async fn stuck_on_c() -> StuckOnC {
     .await;
     assert_eq!(vv_of(&c, ia).await, 0, "C holds no op of A");
 
-    // 81 days later (A's clock only) A meets only C.
     clock_a.set(clock_a.now() + 81 * DAY);
     let events = a.subscribe();
     c.heal();
@@ -449,10 +434,7 @@ async fn stuck_on_c() -> StuckOnC {
             && vv_of(&a, ic).await > 0
     })
     .await;
-    // The status turns `Rebootstrapping` before the reset (and the condition above may
-    // already hold then): wait for the reset itself.
     wait_until("A's store reset", T, || async { vv_of(&a, ia).await < s }).await;
-    // C lacks A's synced ops, so the re-bootstrap cannot finish.
     assert!(vv_of(&a, ia).await < s);
     assert_eq!(
         a.status(),
@@ -487,14 +469,12 @@ async fn rebootstrap_waits_for_self_seq() {
     let r = a.store().purge_namespace(NS).await;
     assert!(matches!(r, Err(NodeError::Rebootstrapping)), "{r:?}");
 
-    // B comes back: A gets its own ops and finishes.
     b.heal();
     a.heal();
     common::wait_event(&mut events, |e| *e == NodeEvent::RebootstrapDone, T).await;
     assert_eq!(a.status(), NodeStatus::Running);
     assert!(vv_of(&a, a.node_id()).await >= s);
     converged(&[&a, &b, &c], T).await;
-    // Local writes are accepted again (B and C hold this one back: A's clock is ahead).
     a.store().set(NS, "x", b"1".to_vec()).await.unwrap();
     for n in [a, b, c] {
         timeout(T, n.shutdown()).await.unwrap();
@@ -508,7 +488,6 @@ async fn removed_while_stale_ends_removed() {
     let dir = _dirs[0].path().to_path_buf();
     assert!(rebootstrap_pending(&dir).unwrap());
 
-    // C removes A; the record reaches A's half-refilled store (by hand: C also closes A).
     c.remove(ia).await.unwrap();
     a.deliver_from(&c).await.unwrap();
 
@@ -540,7 +519,6 @@ async fn local_writes_race_rebootstrap_start() {
         !online(a, ib) && !online(a, ic) && !online(b, ia) && !online(c, ia)
     })
     .await;
-    // All clocks move together; B and C keep syncing so only A goes stale.
     let day0 = t.clocks[1].now();
     for d in [40, 81] {
         for clock in &t.clocks {
@@ -550,7 +528,6 @@ async fn local_writes_race_rebootstrap_start() {
         full_sync_since(c, day0 + d * DAY).await;
     }
 
-    // Several writers hammer A while the re-bootstrap starts.
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut writers = Vec::new();
     for w in 0..4 {
@@ -589,7 +566,6 @@ async fn local_writes_race_rebootstrap_start() {
     }
     assert!(refused > 0, "no write hit the re-bootstrap");
 
-    // Writes work again; every accepted write survives everywhere.
     a.store().set(NS, "after", b"1".to_vec()).await.unwrap();
     ok.push("after".to_owned());
     converged(&[a, b, c], T).await;
@@ -623,8 +599,6 @@ async fn rebootstrap_waits_for_own_membership_before_reapply() {
     })
     .await;
     a.store().set(NS, "offline", b"1".to_vec()).await.unwrap();
-    // s == 0: step 4 holds at once after the reset, before this node's `members` record
-    // (written by B) is back, so the re-applied own ops are held back as `UnknownOrigin`.
     a.store()
         .call_unchecked(|s| s.__test_set_meta_u64("synced_self_seq", 0))
         .await
@@ -642,7 +616,6 @@ async fn rebootstrap_waits_for_own_membership_before_reapply() {
     heal_all(&t).await;
     common::wait_event(&mut events, |e| *e == NodeEvent::RebootstrapDone, T).await;
     assert_eq!(a.status(), NodeStatus::Running);
-    // The unsynced edit was neither dropped nor covered over: it reaches every node.
     converged(&[a, b, c], T).await;
     for n in [a, b, c] {
         assert_eq!(val(n, "offline").await, Some(b"1".to_vec()), "n/offline");

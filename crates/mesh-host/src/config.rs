@@ -207,7 +207,6 @@ impl HostConfig {
             let value = self.get(key).unwrap_or_default();
             self.clone().set(key, &value)?;
         }
-        // Not a `config set` key. A longer hold would outlast the 15-min alarm's re-arm.
         if self.android.periodic_wake_s > MAX_PERIODIC_WAKE_S {
             return Err(invalid(
                 "android.periodic_wake_s",
@@ -452,7 +451,7 @@ windows_user_sid = "S-1-5-21-1-2-3-1001"
         assert!(!cfg.set("name", "pc").unwrap());
         assert!(cfg.set("services.max_memory_mb", "128").unwrap());
         cfg.save(dir.path()).unwrap();
-        cfg.save(dir.path()).unwrap(); // overwrites
+        cfg.save(dir.path()).unwrap();
         assert_eq!(HostConfig::load_or_default(dir.path()).unwrap(), cfg);
         std::fs::write(dir.path().join(CONFIG_FILE), "bogus = 1").unwrap();
         assert!(HostConfig::load_or_default(dir.path()).is_err());

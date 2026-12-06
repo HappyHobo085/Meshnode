@@ -164,8 +164,6 @@ impl ProtocolHandler for HttpFwdHandler {
         let limit = Arc::new(Semaphore::new(MAX_STREAMS));
         let mut streams = JoinSet::new();
         loop {
-            // A stream is accepted only once a slot is free; QUIC flow control holds back
-            // further streams meanwhile.
             let Ok(permit) = limit.clone().acquire_owned().await else {
                 break;
             };
@@ -174,7 +172,6 @@ impl ProtocolHandler for HttpFwdHandler {
                     Ok(s) => s,
                     Err(_) => break,
                 },
-                // Reap finished streams so the set stays small on long connections.
                 Some(_) = streams.join_next(), if !streams.is_empty() => continue,
             };
             let slot = self.slot.clone();
@@ -197,7 +194,6 @@ async fn serve_stream(slot: &SlotInner, mut send: SendStream, mut recv: RecvStre
     .await
     {
         Ok(Ok(Some(req))) => req,
-        // The peer finished the stream without a request.
         Ok(Ok(None)) => {
             let _ = send.finish();
             return;
@@ -215,7 +211,6 @@ async fn serve_stream(slot: &SlotInner, mut send: SendStream, mut recv: RecvStre
     };
     let service = req.service.clone();
     let resp = if service == PING_SERVICE {
-        // Before the services lookup: answered whatever the state.
         no_content()
     } else {
         let services = if slot.detached.load(Ordering::SeqCst) || slot.paused.load(Ordering::SeqCst)

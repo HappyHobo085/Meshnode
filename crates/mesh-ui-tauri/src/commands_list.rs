@@ -1,5 +1,3 @@
-// The shared commands every app registers. Also `include!`d by the apps' build.rs files
-// (which list each command in the app manifest), so it holds nothing but this constant.
 
 /// The shared Tauri commands, by name. `deploy_static_dir` is not among them: only the
 /// desktop app registers it (Android deploys from a document tree instead).

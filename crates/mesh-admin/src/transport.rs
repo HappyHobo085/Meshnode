@@ -174,7 +174,6 @@ mod start_error_tests {
         assert_eq!(start_error(dir.path()), None);
         std::fs::write(dir.path().join(START_ERROR_FILE), "why\nmore\n").unwrap();
         assert_eq!(start_error(dir.path()).as_deref(), Some("why"));
-        // Not readable as a file: said, not swallowed.
         std::fs::remove_file(dir.path().join(START_ERROR_FILE)).unwrap();
         std::fs::create_dir(dir.path().join(START_ERROR_FILE)).unwrap();
         let shown = start_error(dir.path()).unwrap();
@@ -192,7 +191,6 @@ mod start_error_tests {
         std::fs::create_dir(&data).unwrap();
         std::fs::write(data.join(START_ERROR_FILE), "why\n").unwrap();
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o000)).unwrap();
-        // Root ignores the mode: the case cannot be made.
         let denied = std::fs::metadata(data.join(START_ERROR_FILE))
             .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
         let (shown, no_access) = (start_error(&data), access_denied(&data));

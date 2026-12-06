@@ -72,7 +72,6 @@ pub struct Desktop {
 impl Desktop {
     fn meshd(&self) -> Result<PathBuf, UiError> {
         let remembered = lock(&self.settings).meshd_path.clone();
-        // A remembered path that is no longer an acceptable meshd is forgotten.
         if let Some(p) = &remembered
             && launch::accept_meshd(p).is_err()
         {
@@ -328,7 +327,6 @@ pub fn run() {
                 settings: Mutex::new(settings),
                 config_dir,
             });
-            // Learn the service's data directory, then find the daemon.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let desktop = handle.state::<Desktop>();
@@ -337,7 +335,6 @@ pub fn run() {
             });
             Ok(())
         })
-        // A reloaded page has new channels: end the old page's live views.
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Started
                 && let Some(streams) = webview.try_state::<StreamRegistry>()
@@ -424,7 +421,6 @@ mod tests {
         let bin = tempfile::tempdir().unwrap();
         let setup = bin.path().join("setup.exe");
         std::fs::write(&setup, b"x").unwrap();
-        // As an older version could have saved it.
         Settings {
             meshd_path: Some(setup.clone()),
         }

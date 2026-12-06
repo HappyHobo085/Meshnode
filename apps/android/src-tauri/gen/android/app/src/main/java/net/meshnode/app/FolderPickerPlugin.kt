@@ -59,11 +59,9 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
     val uri = result.data?.data
     val out = JSObject()
     if (result.resultCode == Activity.RESULT_OK && uri != null) {
-      // Held for the deploy only: `release` gives it back.
       try {
         activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
       } catch (_: SecurityException) {
-        // The one-time grant still covers this session.
       }
       out.put("uri", uri.toString())
     }
@@ -79,7 +77,6 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
         args.treeUri.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION
       )
     } catch (_: SecurityException) {
-      // Not persisted (or already released).
     }
     invoke.resolve()
   }
@@ -97,7 +94,6 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
         val tree = args.treeUri.toUri()
         val files = JSArray()
         var count = 0
-        // (document id, display names from the root)
         val pending = ArrayDeque<Pair<String, List<String>>>()
         pending.add(DocumentsContract.getTreeDocumentId(tree) to emptyList())
         while (pending.isNotEmpty()) {
@@ -207,7 +203,6 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
       .addCategory(Intent.CATEGORY_OPENABLE)
       .setType("*/*")
-      // Many providers do not know `.wasm` and report a generic binary type.
       .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(args.mime, "application/octet-stream"))
     startActivityForResult(invoke, intent, "pickFileResult")
   }

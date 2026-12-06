@@ -290,7 +290,6 @@ mod tests {
     #[test]
     fn percentiles_nearest_rank() {
         let ms: Vec<f64> = (1..=20).rev().map(f64::from).collect();
-        // rank ceil(0.5*20)=10, ceil(0.95*20)=19.
         assert_eq!(
             probe_summary(&ms, 20),
             "p50=10.0 p95=19.0 max=20.0 failed=0/20"

@@ -73,7 +73,6 @@ pub const STOP_WAIT_HINT: Duration = Duration::from_secs(25);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(250);
 
-// --- configuration (pure) ----------------------------------------------------------------
 
 /// `<Program Files>\Meshnode`, where the binary is installed (from the known folder, not
 /// the environment).
@@ -88,8 +87,6 @@ pub fn default_data_dir() -> io::Result<PathBuf> {
 
 fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     let mut path: *mut u16 = std::ptr::null_mut();
-    // SAFETY: `id` is a valid GUID; a null token is the current user; `path` is a valid
-    // out pointer.
     let hr = unsafe {
         SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, std::ptr::null_mut(), &mut path)
     };
@@ -97,15 +94,12 @@ fn known_folder(id: &GUID) -> io::Result<PathBuf> {
         Err(io::Error::from_raw_os_error(hr))
     } else {
         let mut len = 0;
-        // SAFETY: on success `path` is a NUL-terminated string.
         while unsafe { *path.add(len) } != 0 {
             len += 1;
         }
-        // SAFETY: `len` u16s were just read.
         let wide = unsafe { std::slice::from_raw_parts(path, len) };
         Ok(PathBuf::from(OsString::from_wide(wide)))
     };
-    // SAFETY: allocated with CoTaskMemAlloc; freed once, whether or not the call succeeded.
     unsafe { CoTaskMemFree(path.cast()) };
     result
 }
@@ -228,7 +222,6 @@ fn os_error(code: u32) -> io::Error {
     io::Error::from_raw_os_error(code as i32)
 }
 
-// --- install, uninstall, start, stop, status ---------------------------------------------
 
 fn manager(access: ServiceManagerAccess) -> Result<ServiceManager, ServiceError> {
     ServiceManager::local_computer(None::<&str>, access)
@@ -255,8 +248,6 @@ pub fn install(data: &Path, admin_user: Option<&str>) -> Result<(), ServiceError
     }
     let exe = install_binary()?;
     protect_data_dir(data)?;
-    // The admin pipe also admits the installing user (spec §5.2): the account the MSI names,
-    // else the one this process runs as. An SID already recorded (an upgrade) stays.
     let mut cfg = MeshdConfig::load_or_default(data)?;
     let recorded = match admin_user {
         Some(account) => apply_admin_sid(&mut cfg, || {
@@ -270,9 +261,6 @@ pub fn install(data: &Path, admin_user: Option<&str>) -> Result<(), ServiceError
         })
         .map(drop),
     };
-    // Only an account SID is accepted; anything else is skipped, so the pipe stays closed
-    // to the installing user (the CLI then needs an elevated shell). An account the MSI
-    // named that cannot be resolved fails the install instead.
     match (recorded, admin_user) {
         (Ok(()), _) => {}
         (Err(e), Some(_)) => return Err(e),
@@ -292,7 +280,6 @@ pub fn install(data: &Path, admin_user: Option<&str>) -> Result<(), ServiceError
         .map_err(scm_err("creating the meshnode service"))?;
     let configured = configure_and_start(&service);
     if configured.is_err() {
-        // Best-effort: leave no half-configured service behind.
         let _ = service.delete();
     }
     configured
@@ -308,9 +295,6 @@ fn configure_and_start(service: &Service) -> Result<(), ServiceError> {
     service
         .update_failure_actions(failure_actions())
         .map_err(scm_err("setting the restart-on-failure actions"))?;
-    // A failed start ends in Stopped with an error code rather than a crash; restart then too.
-    // Incompatible data reports NO_ERROR instead, which this flag leaves alone
-    // (`super::service_exit`).
     service
         .set_failure_actions_on_non_crash_failures(true)
         .map_err(scm_err("setting the restart-on-failure actions"))?;
@@ -392,7 +376,6 @@ fn refuse_link(path: &Path) -> Result<(), ServiceError> {
 fn set_tree_security(path: &Path, sddl: &str) -> io::Result<()> {
     let sddl = wide(sddl);
     let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    // SAFETY: `sddl` is NUL-terminated; `sd` is a valid out pointer; the size is optional.
     let ok = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
@@ -407,10 +390,8 @@ fn set_tree_security(path: &Path, sddl: &str) -> io::Result<()> {
     let mut present = 0;
     let mut defaulted = 0;
     let mut dacl: *mut ACL = std::ptr::null_mut();
-    // SAFETY: `sd` is the descriptor just created; the out pointers are valid.
     let ok = unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) };
     let mut owner: PSID = std::ptr::null_mut();
-    // SAFETY: as above.
     let ok = ok != 0 && unsafe { GetSecurityDescriptorOwner(sd, &mut owner, &mut defaulted) } != 0;
     let result = if !ok {
         Err(io::Error::last_os_error())
@@ -421,8 +402,6 @@ fn set_tree_security(path: &Path, sddl: &str) -> io::Result<()> {
         ))
     } else {
         let name = wide(&path.as_os_str().to_string_lossy());
-        // SAFETY: `name` is NUL-terminated; `owner` and `dacl` point into `sd`, alive until
-        // freed below; no progress callback.
         let code = unsafe {
             TreeSetNamedSecurityInfoW(
                 name.as_ptr(),
@@ -446,7 +425,6 @@ fn set_tree_security(path: &Path, sddl: &str) -> io::Result<()> {
             Err(os_error(code))
         }
     };
-    // SAFETY: allocated with LocalAlloc by the conversion above, freed once.
     unsafe { LocalFree(sd) };
     result
 }
@@ -493,7 +471,6 @@ fn remove_binary() -> Result<(), ServiceError> {
         return Ok(());
     }
     std::fs::remove_file(&target).map_err(io_err(format!("removing {}", target.display())))?;
-    // Only when empty.
     let _ = std::fs::remove_dir(&dir);
     Ok(())
 }
@@ -530,9 +507,6 @@ fn stop_and_wait(service: &Service) -> Result<(), ServiceError> {
             .map_err(scm_err("querying the meshnode service"))
     };
     let mut state = query()?;
-    // A stop request is refused (ERROR_SERVICE_CANNOT_ACCEPT_CTRL) while the service is still
-    // starting, e.g. when an MSI rollback stops the service its upgrade just started: wait
-    // for the start to end first.
     let deadline = Instant::now() + STOP_TIMEOUT;
     while state == ServiceState::StartPending {
         if Instant::now() >= deadline {
@@ -579,7 +553,6 @@ pub fn status() -> Result<ServiceStatus, ServiceError> {
     Ok(status_of(state))
 }
 
-// --- running as the service --------------------------------------------------------------
 
 /// What the service does with a control from the SCM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -712,7 +685,6 @@ fn service_main(_arguments: Vec<OsString>) {
     };
     set_pending(ServiceState::StartPending, 1);
 
-    // A panic in the daemon's own code ends the service as a failure (the SCM restarts it).
     let run = std::panic::catch_unwind(AssertUnwindSafe(|| {
         ctx.runtime.block_on(async {
             let cfg = MeshdConfig::load_or_default(&ctx.data).map_err(|e| {
@@ -721,7 +693,6 @@ fn service_main(_arguments: Vec<OsString>) {
                 e
             })?;
             let _log = logging::init(&ctx.data, &cfg.log_level);
-            // Opening the node can take a while: show the SCM progress meanwhile.
             let start = Daemon::start_opts(ctx.data.clone(), cfg, crate::host_options());
             tokio::pin!(start);
             let mut ticks = tokio::time::interval(START_CHECKPOINT_EVERY);
@@ -751,7 +722,6 @@ fn service_main(_arguments: Vec<OsString>) {
             );
             daemon
                 .run_until(async {
-                    // A dropped sender (no handler any more) also stops the daemon.
                     let _ = stop_rx.await;
                     set_pending(ServiceState::StopPending, 1);
                 })
@@ -775,8 +745,6 @@ fn service_main(_arguments: Vec<OsString>) {
             set(ServiceState::Stopped, ServiceExitCode::NO_ERROR);
         }
         Ok(Err(e)) => {
-            // Incompatible data stops with NO_ERROR so the failure actions do not restart
-            // it (see `service_exit`); the reason is in the Event Log and start-error.txt.
             let (exit, log_event) = super::service_exit(&e);
             if log_event {
                 report(
@@ -804,14 +772,12 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-// --- the process token -------------------------------------------------------------------
 
 /// Whether this process's token is elevated (an Administrator past UAC).
 pub fn token_is_elevated() -> bool {
     with_token(|token| {
         let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
         let mut len = 0u32;
-        // SAFETY: `elevation` is a valid TOKEN_ELEVATION buffer of the given size.
         let ok = unsafe {
             GetTokenInformation(
                 token,
@@ -835,18 +801,14 @@ pub fn token_is_elevated() -> bool {
 pub fn current_user_sid() -> io::Result<String> {
     with_token(|token| {
         let mut len = 0u32;
-        // SAFETY: a size query with a null buffer; `len` is a valid out pointer.
         unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len) };
-        // `u64` elements keep the buffer aligned for TOKEN_USER.
         let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
-        // SAFETY: `buf` holds at least `len` bytes, aligned for TOKEN_USER.
         let ok = unsafe {
             GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len)
         };
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: the call above filled `buf` with a TOKEN_USER whose SID points into `buf`.
         sid_string(unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid })
     })
 }
@@ -858,8 +820,6 @@ pub fn account_sid(account: &str) -> io::Result<String> {
     let mut sid_len = 0u32;
     let mut domain_len = 0u32;
     let mut kind: SID_NAME_USE = 0;
-    // SAFETY: a size query: null buffers with zero lengths; `name` is NUL-terminated and
-    // the out pointers are valid. The local system is searched (null system name).
     unsafe {
         LookupAccountNameW(
             std::ptr::null(),
@@ -874,11 +834,8 @@ pub fn account_sid(account: &str) -> io::Result<String> {
     if sid_len == 0 {
         return Err(io::Error::last_os_error());
     }
-    // `u64` elements keep the SID buffer aligned.
     let mut sid = vec![0u64; (sid_len as usize).div_ceil(8)];
     let mut domain = vec![0u16; domain_len.max(1) as usize];
-    // SAFETY: the buffers hold the sizes the first call reported (the lengths are passed
-    // in); `name` and the out pointers are valid.
     let ok = unsafe {
         LookupAccountNameW(
             std::ptr::null(),
@@ -905,31 +862,24 @@ pub fn account_sid(account: &str) -> io::Result<String> {
 /// Runs `f` with this process's token, open for querying.
 fn with_token<T>(f: impl FnOnce(HANDLE) -> io::Result<T>) -> io::Result<T> {
     let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: the pseudo handle of this process needs no closing; `token` is a valid out
-    // pointer.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let result = f(token);
-    // SAFETY: opened above, closed once.
     unsafe { CloseHandle(token) };
     result
 }
 
 fn sid_string(sid: PSID) -> io::Result<String> {
     let mut text: *mut u16 = std::ptr::null_mut();
-    // SAFETY: the caller passes a valid SID; `text` is a valid out pointer.
     if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let mut len = 0;
-    // SAFETY: ConvertSidToStringSidW returned a NUL-terminated string.
     while unsafe { *text.add(len) } != 0 {
         len += 1;
     }
-    // SAFETY: `len` u16s were just read.
     let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
-    // SAFETY: allocated with LocalAlloc by ConvertSidToStringSidW, freed once.
     unsafe { LocalFree(text.cast()) };
     Ok(s)
 }
@@ -998,7 +948,6 @@ mod tests {
                 r#""C:\Program Files\Meshnode\meshd.exe" run --service --data "D:\mesh data\node""#,
                 Some(r"D:\mesh data\node"),
             ),
-            // A trailing backslash inside quotes is doubled by the escaping.
             (
                 r#"meshd.exe run --service --data "D:\with space\\""#,
                 Some(r"D:\with space\"),
@@ -1052,10 +1001,8 @@ mod tests {
         assert_eq!((running.checkpoint, running.wait_hint), (0, Duration::ZERO));
         let stopping = reported_status(ServiceState::StopPending, ServiceExitCode::NO_ERROR, 0);
         assert!(stopping.controls_accepted.is_empty());
-        // The daemon's shutdown takes at most 20 s.
         assert!(stopping.wait_hint > Duration::from_secs(20));
         assert_eq!(stopping.checkpoint, 1);
-        // A long start advances its checkpoint, each step within the wait hint.
         let starting = reported_status(ServiceState::StartPending, ServiceExitCode::NO_ERROR, 3);
         assert_eq!(starting.checkpoint, 3);
         assert!(starting.wait_hint > START_CHECKPOINT_EVERY);
@@ -1086,7 +1033,6 @@ mod tests {
     fn current_user_sid_is_a_sid() {
         let sid = current_user_sid().unwrap();
         assert!(sid.starts_with("S-1-5-"), "{sid}");
-        // What `service install` records must pass `config set`'s check.
         MeshdConfig::default()
             .set("admin.windows_user_sid", &sid)
             .unwrap();
@@ -1131,7 +1077,6 @@ mod tests {
         for ace in ["(A;OICI;FA;;;LS)", "(A;OICI;FA;;;BA)"] {
             assert!(got.contains(ace), "{got}");
         }
-        // Nothing inherited from the parent.
         assert!(!got.contains("ID;"), "{got}");
         std::fs::write(sub.join("f"), b"x").unwrap();
         assert_eq!(std::fs::read(sub.join("f")).unwrap(), b"x");
@@ -1145,7 +1090,6 @@ mod tests {
         let child = sub.join("planted");
         std::fs::write(&child, b"x").unwrap();
         let (sddl, me) = test_sddl();
-        // An explicit, protected grant to Everyone, as an attacker could have placed it.
         set_file_dacl(&child, &format!("D:P(A;;FA;;;WD)(A;;FA;;;{me})"));
         assert!(security_sddl(&child).contains("(A;;FA;;;WD)"));
 
@@ -1165,7 +1109,6 @@ mod tests {
         let target = dir.path().join("target");
         std::fs::create_dir(&target).unwrap();
         let link = dir.path().join("link");
-        // `mklink /J` needs no privilege; skip if the shell cannot make one here.
         let made = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
             .arg(&link)
@@ -1184,7 +1127,6 @@ mod tests {
             "{err}"
         );
         assert_eq!(security_sddl(&target), before, "the target was not touched");
-        // A file is refused too.
         let file = dir.path().join("file");
         std::fs::write(&file, b"").unwrap();
         assert!(prepare_data_dir(&file, &sddl).is_err());
@@ -1195,7 +1137,6 @@ mod tests {
         use windows_sys::Win32::Security::Authorization::SetNamedSecurityInfoW;
         let w = wide(sddl);
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: as in `set_tree_security`.
         unsafe {
             assert_ne!(
                 ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -1234,7 +1175,6 @@ mod tests {
         };
         let name = wide(&path.to_string_lossy());
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: `name` is NUL-terminated; unused out pointers are null; `sd` is valid.
         let code = unsafe {
             GetNamedSecurityInfoW(
                 name.as_ptr(),
@@ -1249,7 +1189,6 @@ mod tests {
         };
         assert_eq!(code, ERROR_SUCCESS);
         let mut text: *mut u16 = std::ptr::null_mut();
-        // SAFETY: `sd` is a valid descriptor; `text` is a valid out pointer.
         let ok = unsafe {
             ConvertSecurityDescriptorToStringSecurityDescriptorW(
                 sd,
@@ -1261,11 +1200,9 @@ mod tests {
         };
         assert_ne!(ok, 0);
         let mut len = 0;
-        // SAFETY: a NUL-terminated string from the conversion.
         while unsafe { *text.add(len) } != 0 {
             len += 1;
         }
-        // SAFETY: `len` u16s were just read; both buffers are LocalAlloc'ed, freed once.
         let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
         unsafe {
             LocalFree(text.cast());

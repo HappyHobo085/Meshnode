@@ -56,7 +56,6 @@ async fn main() -> ExitCode {
 }
 
 async fn fetch(client: &MeshClient, service: &str, path: &str) -> ExitCode {
-    // A client that just started may not have the service's manifest or a live host yet.
     let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline {
         let listed = client.services().iter().any(|s| s.name == service);

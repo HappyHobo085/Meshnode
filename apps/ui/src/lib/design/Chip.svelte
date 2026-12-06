@@ -79,12 +79,10 @@
     border-color: color-mix(in oklab, var(--signal) 50%, transparent);
     color: var(--signal);
   }
-  /* Toggle chips are controls: on touch screens they reach the 44 px target. */
   @media (pointer: coarse) {
     .toggle {
       height: var(--touch);
     }
-    /* The remove button grows to the touch target; its chip grows with it. */
     .remove {
       width: var(--touch);
       min-height: var(--touch);

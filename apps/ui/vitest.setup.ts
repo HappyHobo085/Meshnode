@@ -1,6 +1,5 @@
 import "@testing-library/jest-dom/vitest";
 
-// jsdom has no Web Animations API, which Svelte transitions use.
 if (typeof Element.prototype.animate !== "function") {
   Element.prototype.animate = function () {
     const animation = {
@@ -17,8 +16,6 @@ if (typeof Element.prototype.animate !== "function") {
   };
 }
 
-// jsdom has no ResizeObserver, which `bind:clientHeight` uses. It never lays out, so a stub
-// that observes nothing is faithful: sizes stay 0.
 if (typeof globalThis.ResizeObserver !== "function") {
   globalThis.ResizeObserver = class {
     observe() {}

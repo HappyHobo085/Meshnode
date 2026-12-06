@@ -20,7 +20,6 @@ vi.mock("../lib/api", async (importOriginal) => ({
 import { members, status, toasts } from "../lib/stores";
 import Home from "./Home.svelte";
 
-// Vitest stubs `.css` imports (even `?raw`), so the stylesheet is read from disk.
 const baseCss = readFileSync(`${process.cwd()}/src/lib/design/base.css`, "utf8");
 
 beforeEach(() => {
@@ -45,7 +44,6 @@ it("home_pins_self_first_and_shows_counts", () => {
   expect(within(cards[0]!).getByText("Desk")).toBeInTheDocument();
   expect(within(cards[0]!).getByText("This device")).toBeInTheDocument();
   expect(within(cards[1]!).getByText("Pixel")).toBeInTheDocument();
-  // Status is text, not colour alone.
   const laptop = cards.find((c) => within(c).queryByText("Laptop"))!;
   expect(laptop).toHaveTextContent("Offline");
   expect(laptop).toHaveTextContent("last seen 2 min ago");
@@ -66,16 +64,13 @@ it("home_renders_fifty_members", () => {
   expect(cards).toHaveLength(50);
   expect(name(7)).toHaveLength(30);
   for (const card of cards) {
-    // Long names truncate with an ellipsis; tags wrap onto new lines inside the card.
     expect(card.querySelector(".name")).toHaveClass("truncate");
     expect(card.querySelector(".tags")).toHaveClass("wrap");
   }
-  // The utilities really do what their names say.
   expect(baseCss).toMatch(/\.truncate\s*\{[^}]*text-overflow:\s*ellipsis/);
   expect(baseCss).toMatch(/\.truncate\s*\{[^}]*min-width:\s*0/);
   expect(baseCss).toMatch(/\.wrap\s*\{[^}]*flex-wrap:\s*wrap/);
   expect(baseCss).toMatch(/\.wrap\s*\{[^}]*overflow-wrap:\s*anywhere/);
-  // The grid never asks for more than the container at 360 px.
   expect(homeSource).toMatch(/minmax\(min\(100%,/);
   document.body.style.width = "";
 });
@@ -92,7 +87,6 @@ it("home_copy_gateway_url", async () => {
   expect(writeText).toHaveBeenCalledWith("http://127.0.0.1:7780");
   await vi.waitFor(() => expect(get(toasts).map((t) => t.message)).toContain("Gateway URL copied"));
   expect(screen.getByText("blog")).toBeInTheDocument();
-  // Desktop can also open it in the browser.
   await fireEvent.click(await screen.findByRole("button", { name: /open in browser/i }));
   expect(api.desktop.openUrl).toHaveBeenCalledWith("http://127.0.0.1:7780");
 });

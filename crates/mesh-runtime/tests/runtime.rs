@@ -42,7 +42,6 @@ async fn echo_round_trip() {
     assert_eq!(resp.status(), http::StatusCode::OK);
     assert_eq!(resp.body().as_ref(), b"hello, mesh");
 
-    // A second request runs in a fresh instance from the same `Loaded`.
     let resp = rt
         .handle(
             &echo,
@@ -54,7 +53,6 @@ async fn echo_round_trip() {
     assert_eq!(resp.body().len(), 100_000);
     assert!(resp.body().iter().all(|&b| b == b'a'));
 
-    // A path-only request without a Host header is served too.
     let resp = rt.handle(&echo, post("/", b"no host"), ctx("echo")).await;
     assert_eq!(resp.status(), http::StatusCode::OK);
     assert_eq!(resp.body().as_ref(), b"no host");

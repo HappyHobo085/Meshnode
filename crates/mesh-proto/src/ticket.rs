@@ -19,7 +19,6 @@ pub struct InviteTicket {
 impl InviteTicket {
     pub fn to_text(&self) -> String {
         let mut bytes = vec![FORMAT_VERSION];
-        // Serializing this plain struct into a Vec cannot fail.
         if let Ok(b) = postcard::to_allocvec(self) {
             bytes.extend_from_slice(&b);
         }

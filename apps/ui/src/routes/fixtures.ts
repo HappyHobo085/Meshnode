@@ -1,4 +1,3 @@
-// Test fixtures shared by the screen tests (not imported by the app).
 import type { MemberDto, ServiceDto, StatusDto } from "../lib/api";
 
 export function member(over: Partial<MemberDto> & { id: string; name: string }): MemberDto {

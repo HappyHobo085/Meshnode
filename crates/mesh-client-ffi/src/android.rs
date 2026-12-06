@@ -76,11 +76,7 @@ fn init(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
         }
         let global = env.new_global_ref(&app).map_err(|e| e.to_string())?;
         let ctx = global.as_obj().as_raw();
-        // The context must stay valid for the life of the process: the global reference
-        // is leaked deliberately.
         std::mem::forget(global);
-        // SAFETY: both pointers stay valid for the life of the process (the VM never goes
-        // away; the global reference is never deleted).
         unsafe {
             ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), ctx.cast());
         }

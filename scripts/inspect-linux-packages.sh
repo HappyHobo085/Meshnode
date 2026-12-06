@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Checks a built meshnode rpm and deb (spec §3.2) without installing them:
-#   - both carry /usr/bin/meshd, /usr/lib/systemd/system/meshnode.service (mode 0644) and the
-#     package marker /usr/share/meshnode/packaged
-#   - both are named meshnode with the version scripts/check-version.sh prints
-#   - both require glibc >= 2.39 (deb `libc6 (>= 2.39)`, rpm `libc.so.6(GLIBC_2.39)(64bit)`)
-#   - the unit inside each is byte-identical to the committed one
-#   - all four scriptlets are present, and shellcheck passes on the scriptlet sources
-# Needs rpm on the host; dpkg-deb and shellcheck run in rootless podman
-# (docker.io/library/debian:12, docker.io/koalaman/shellcheck:stable).
-#
-#   inspect-linux-packages.sh <meshnode.rpm> <meshnode.deb>
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,7 +14,7 @@ version="$("$REPO/scripts/check-version.sh")"
 fails=0
 pass() { echo "ok   $*"; }
 fail() { echo "FAIL $*"; fails=$((fails + 1)); }
-expect() { # expect <description> <haystack> <needle-regex>
+expect() {
   if grep -Eq -- "$3" <<<"$2"; then pass "$1"; else fail "$1"; fi
 }
 
@@ -89,7 +78,6 @@ else
 fi
 
 echo "== shellcheck"
-# Copied off the checkout: SELinux relabelling (:Z) is unsupported on some filesystems.
 cp -R "$PKG_DIR/scripts" "$tmp/scripts"
 if podman run --rm --network none -v "$tmp/scripts:/s:ro,Z" "$SHELLCHECK_IMAGE" \
   --shell=sh /s/preinst.sh /s/postinst.sh /s/prerm.sh /s/postrm.sh; then

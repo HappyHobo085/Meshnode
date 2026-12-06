@@ -87,7 +87,6 @@ fn atomic_write_survives_a_leftover_temp_file() {
 #[test]
 fn key_created_atomically() {
     let dir = tempfile::tempdir().unwrap();
-    // A crash mid-creation leaves at most the temp file, never a short `node.key`.
     std::fs::write(dir.path().join(".node.key.tmp"), [1u8; 5]).unwrap();
     let a = local::load_or_create_key(dir.path()).unwrap();
     assert_eq!(

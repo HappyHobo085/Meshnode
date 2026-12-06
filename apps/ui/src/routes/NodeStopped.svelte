@@ -9,12 +9,10 @@
   let starting = $state(false);
   let error: UiError | null = $state(null);
 
-  // The node answers again (started here or by the system): back to Home.
   $effect(() => {
     if ($status !== null && $banner === null) navigate({ name: "home" }, { replace: true });
   });
 
-  // Started meanwhile (from the notification, say): refresh so the effect above moves on.
   onMount(() => {
     api.android
       .nodeRunning()

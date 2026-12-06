@@ -24,11 +24,9 @@ fn local_not_replicated() {
 
     a.local_set("svc", "nonce", b"n", 0).unwrap().unwrap();
     assert_eq!(a.local_get("svc", "nonce").unwrap(), Some(b"n".to_vec()));
-    // No op, no seq, no version-vector change.
     assert_eq!(a.next_seq().unwrap(), seq_before);
     assert_eq!(a.version_vector().unwrap(), vv_before);
 
-    // A full catch-up from A carries only the replicated write.
     let items = a.diff_since(&VersionVector::default(), 1000).unwrap();
     assert_eq!(items.len(), 1);
     for item in items {
@@ -41,7 +39,6 @@ fn local_not_replicated() {
     }
     assert_eq!(b.get("svc", "shared").unwrap(), Some(b"r".to_vec()));
     assert_eq!(b.local_get("svc", "nonce").unwrap(), None);
-    // Nor is it visible through the replicated API on A.
     assert_eq!(a.get("svc", "nonce").unwrap(), None);
     assert!(a.list_keys("svc", "", None, 10).unwrap() == ["shared"]);
 }
@@ -59,7 +56,6 @@ fn local_ttl_expires() {
     assert_eq!(s.local_get("svc", "forever").unwrap(), Some(b"2".to_vec()));
     assert_eq!(s.local_count("svc").unwrap(), 1);
 
-    // An overwrite resets the expiry; delete removes.
     s.local_set("svc", "short", b"3", 500).unwrap().unwrap();
     assert_eq!(s.local_get("svc", "short").unwrap(), Some(b"3".to_vec()));
     s.local_delete("svc", "short").unwrap();
@@ -73,7 +69,6 @@ fn local_namespaces_are_separate() {
     let s = store(dir.path(), 1, &clock);
     s.local_set("a", "k", b"from-a", 0).unwrap().unwrap();
     assert_eq!(s.local_get("b", "k").unwrap(), None);
-    // `a.1` (a later generation) shares no entries with `a`.
     assert_eq!(s.local_get("a.1", "k").unwrap(), None);
     assert_eq!(s.local_get("a", "k").unwrap(), Some(b"from-a".to_vec()));
 }
@@ -99,7 +94,6 @@ fn local_value_cap_err() {
 fn local_key_cap_err() {
     let (dir, clock) = setup();
     let s = store(dir.path(), 1, &clock);
-    // All but one key live forever; ten more expire after 1 s.
     s.local_fill_for_test("svc", "f", LOCAL_MAX_KEYS - 11, 0)
         .unwrap();
     s.local_fill_for_test("svc", "e", 10, T0 + 1_000).unwrap();
@@ -111,14 +105,11 @@ fn local_key_cap_err() {
         .unwrap()
         .unwrap_err();
     assert!(err.contains("keys"), "{err}");
-    // Overwriting an existing key is fine at the cap; other namespaces are unaffected.
     s.local_set("svc", "last", b"w", 0).unwrap().unwrap();
     s.local_set("other", "k", b"v", 0).unwrap().unwrap();
 
-    // Expired entries do not count: once they lapse, there is room again.
     clock.advance(1_000);
     s.local_set("svc", "one-more", b"v", 0).unwrap().unwrap();
-    // Deleting frees a slot too.
     s.local_delete("svc", "last").unwrap();
     s.local_set("svc", "again", b"v", 0).unwrap().unwrap();
 }
@@ -162,12 +153,10 @@ fn local_survives_reopen_and_reset() {
     }
     let s = store(dir.path(), 1, &clock);
     assert_eq!(s.local_get("svc", "n").unwrap(), Some(b"1".to_vec()));
-    // A re-bootstrap wipes replicated state only: replay bookkeeping must outlive it.
     s.set("svc", "r", b"x").unwrap();
     s.reset_to_empty().unwrap();
     assert_eq!(s.get("svc", "r").unwrap(), None);
     assert_eq!(s.local_get("svc", "n").unwrap(), Some(b"1".to_vec()));
-    // Local writes work while replicated writes are refused (R18).
     assert!(s.set("svc", "r", b"y").is_err());
     s.local_set("svc", "m", b"2", 0).unwrap().unwrap();
 }
@@ -178,7 +167,6 @@ fn local_cap_refusal_does_not_scan() {
     let s = store(dir.path(), 1, &clock);
     s.local_fill_for_test("svc", "f", LOCAL_MAX_KEYS - 1, 0)
         .unwrap();
-    // The namespace is full; its earliest expiry is T0 + 5 s.
     s.local_set("svc", "t", b"v", 5_000).unwrap().unwrap();
     let before = s.local_rows_scanned();
     for i in 0..50 {
@@ -194,12 +182,10 @@ fn local_cap_refusal_does_not_scan() {
         "nothing can have expired yet: refusals read no rows"
     );
 
-    // Once the earliest expiry passes, one scan frees its slot.
     clock.advance(5_000);
     s.local_set("svc", "n", b"v", 0).unwrap().unwrap();
     let after = s.local_rows_scanned();
     assert!(after > before);
-    // Full again with nothing that can expire: refusals stay O(1).
     for i in 0..50 {
         assert!(
             s.local_set("svc", &format!("m{i}"), b"v", 0)
@@ -216,7 +202,6 @@ fn local_cap_stale_due_costs_one_scan() {
     let s = store(dir.path(), 1, &clock);
     s.local_fill_for_test("svc", "f", LOCAL_MAX_KEYS - 1, 0)
         .unwrap();
-    // An expiring key that is deleted leaves a stale (early) sweep-due time behind.
     s.local_set("svc", "gone", b"v", 1_000).unwrap().unwrap();
     s.local_delete("svc", "gone").unwrap();
     s.local_set("svc", "last", b"v", 0).unwrap().unwrap();
@@ -225,7 +210,6 @@ fn local_cap_stale_due_costs_one_scan() {
     assert!(s.local_set("svc", "x", b"v", 0).unwrap().is_err());
     let once = s.local_rows_scanned();
     assert!(once > before, "the stale bound triggers one scan");
-    // That scan made the bound exact (and was kept despite the refusal): no more scans.
     for i in 0..20 {
         assert!(
             s.local_set("svc", &format!("y{i}"), b"v", 0)

@@ -80,7 +80,6 @@ async fn removal_closes_and_refuses() {
     put(&c, "k", "c1").await;
     converged(&[&a, &b, &c], T).await;
 
-    // C writes again while cut off from everyone, then B removes it.
     a.partition(&[ic]);
     b.partition(&[ic]);
     c.partition(&[ia, ib]);
@@ -112,7 +111,6 @@ async fn removal_closes_and_refuses() {
     assert!(!online(&a, ic) && !online(&b, ic));
     assert_eq!(val(&a, "k").await.as_deref(), Some(&b"c1"[..]));
     assert_eq!(val(&b, "k").await.as_deref(), Some(&b"c1"[..]));
-    // C is only refused, not stopped: its own writes still work.
     put(&c, "other", "x").await;
     shutdown_all(vec![a, b, c]).await;
 }
@@ -124,7 +122,6 @@ async fn post_cutoff_write_retracted() {
     put(&c, "k", "c1").await;
     converged(&[&a, &b, &c], T).await;
 
-    // B is cut off from A and C. C's next write reaches only A; B's cutoff for C excludes it.
     b.partition(&[ia, ic]);
     a.partition(&[ib]);
     c.partition(&[ib]);
@@ -159,7 +156,6 @@ async fn removed_node_cannot_rejoin() {
     wait_until("A drops C", T, || async { !effective(&a, ic) }).await;
     c.shutdown().await;
 
-    // A new data directory with C's key: the same node id asks for a fresh ticket.
     let fresh = tempfile::tempdir().unwrap();
     std::fs::copy(
         dirs[2].path().join("node.key"),
@@ -184,9 +180,7 @@ async fn last_host_cannot_be_removed() {
     let b = invited(&a, db.path(), "b", Role::Client).await;
     let ia = a.node_id();
     assert!(matches!(b.remove(ia).await, Err(NodeError::LastHost)));
-    // A cannot sign itself out either: it is the only host.
     assert!(matches!(a.remove(ia).await, Err(NodeError::LastHost)));
-    // A removed member is no longer effective, so removing it again is refused.
     let ib = b.node_id();
     a.remove(ib).await.unwrap();
     assert!(matches!(a.remove(ib).await, Err(NodeError::NotEffective)));
@@ -214,7 +208,6 @@ async fn removed_self_stops() {
     let (ib, ic) = (b.node_id(), c.node_id());
     let mut c_events = c.subscribe();
     b.remove(ic).await.unwrap();
-    // The record reaches C by hand, so no REMOVED close can come first.
     c.deliver_from(&b).await.unwrap();
     wait_event(
         &mut c_events,
@@ -235,7 +228,6 @@ async fn removed_self_stops() {
         c.store().delete(NS, "k").await,
         Err(NodeError::Removed)
     ));
-    // Every local write of the public API is gated, the ordered and bulk ones too.
     assert!(matches!(
         c.store()
             .set_ordered(NS, "k", vec![1], Some(b"x".to_vec()))
@@ -247,7 +239,6 @@ async fn removed_self_stops() {
         Err(NodeError::Removed)
     ));
 
-    // The state is derived from the store, so it survives a restart.
     c.shutdown().await;
     let c = timeout(T, Node::open(test_cfg(dirs[2].path(), "c").0))
         .await
@@ -304,7 +295,6 @@ async fn staged_mutual(
         m.c.deliver_from(&m.b).await.unwrap();
         m.c.deliver_from(&m.a).await.unwrap();
     }
-    // Whatever the order, C ends with both removal records in force.
     wait_until("C shows A and B removed", T, || async {
         !effective(&m.c, ia) && !effective(&m.c, ib)
     })
@@ -396,8 +386,6 @@ async fn sign_out_propagates() {
         c.connection_count() == 0
     })
     .await;
-    // A and B can close with `REMOVED` before C's own rescan applies the record (seen on a
-    // slow Windows runner); C then shows `RefusedAsRemoved` until that rescan runs.
     wait_until("C shows its own sign-out", T, || async {
         c.status() == NodeStatus::Removed { by: ic }
     })
@@ -420,7 +408,6 @@ async fn sign_out_while_offline_reaches_peers_after_heal() {
         c.status() == NodeStatus::Removed { by: ic }
     })
     .await;
-    // Nobody has the record yet, so C keeps trying rather than stopping.
     assert!(effective(&a, ic) && effective(&b, ic));
 
     a.heal();

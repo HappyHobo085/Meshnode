@@ -147,7 +147,6 @@ where
         if !k.starts_with(&p) {
             break;
         }
-        // Longer members extending `member` share the prefix; only an exact-length row matches.
         if k.len() == p.len() + ORIGIN_LEN {
             return Ok(true);
         }
@@ -177,7 +176,6 @@ where
         if !k.starts_with(&p) {
             break;
         }
-        // Longer members extending `member` share the prefix; only an exact-length row matches.
         if k.len() == p.len() + ORIGIN_LEN {
             out.push(keys::split_set_key(k)?.origin);
         }
@@ -206,10 +204,7 @@ where
     within.extend_from_slice(prefix.as_bytes());
     let mut start = within.clone();
     if let Some(after) = start_after {
-        // Stored keys contain no NUL, so "after `x\0…`" is the same as "after `x`".
         let after = after.split('\0').next().unwrap_or("");
-        // Every row of a key > `after` sorts at or above `ns ‖ 0 ‖ after ‖ 0x01`,
-        // and every row of `after` itself (`ns ‖ 0 ‖ after ‖ 0 ‖ origin`) below it.
         let mut s = keys::ns_prefix(ns);
         s.extend_from_slice(after.as_bytes());
         s.push(1);
@@ -246,7 +241,6 @@ where
     let prefix = keys::item_prefix(ns, set);
     let mut start = prefix.clone();
     if let Some(after) = start_after {
-        // Every row of a member > `after` sorts at or above `prefix ‖ after`.
         start.extend_from_slice(after);
     }
     let mut best: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -387,7 +381,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (open(dir.path(), 1), open(dir.path(), 2));
         a.set_add("n", "s", b"m").unwrap();
-        a.set_add("n", "s", b"mm").unwrap(); // longer member sharing the prefix
+        a.set_add("n", "s", b"mm").unwrap();
         a.set_add("n", "other", b"m").unwrap();
         let op = b.set_add("n", "s", b"m").unwrap();
         a.apply(op, &All).unwrap();

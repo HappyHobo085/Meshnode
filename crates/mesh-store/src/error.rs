@@ -45,7 +45,6 @@ impl StoreError {
 }
 
 fn is_disk_full(e: &io::Error) -> bool {
-    // ENOSPC = 28 (Linux/Android); ERROR_DISK_FULL = 112, ERROR_HANDLE_DISK_FULL = 39 (Windows).
     e.kind() == io::ErrorKind::StorageFull
         || matches!(e.raw_os_error(), Some(code) if code == 28 && cfg!(unix))
         || matches!(e.raw_os_error(), Some(112 | 39) if cfg!(windows))

@@ -50,8 +50,6 @@ pub enum ProtoError {
 /// Version byte followed by postcard.
 pub fn encode<T: Serialize>(v: &T) -> Vec<u8> {
     let mut out = vec![FORMAT_VERSION];
-    // Serializing into a Vec only fails for types that cannot be serialized (a programming error);
-    // in that case only the version byte is returned and decoding will fail.
     if let Ok(b) = postcard::to_allocvec(v) {
         out.extend_from_slice(&b);
     }
@@ -71,7 +69,6 @@ pub fn decode<T: DeserializeOwned>(b: &[u8]) -> Result<T, ProtoError> {
 
 /// Plain postcard, no version byte (the encoding of `_mesh` values).
 pub fn encode_raw<T: Serialize>(v: &T) -> Vec<u8> {
-    // Serializing into a Vec cannot fail for the wire types; an empty result fails to decode.
     postcard::to_allocvec(v).unwrap_or_default()
 }
 

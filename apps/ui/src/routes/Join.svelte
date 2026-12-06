@@ -46,7 +46,6 @@
       await api.join(t, n);
       chosenName.set(null);
       toast("Joined your mesh");
-      // Wait for the new state, or App would still see "uninitialised" and send us back.
       await refreshNow();
       navigate({ name: "home" }, { replace: true });
     } catch (e) {
@@ -65,7 +64,6 @@
       await join(ticket);
     } catch (e) {
       const err = toUiError(e);
-      // Closing the scanner is not an error.
       if (err.code !== "cancelled") error = err;
     } finally {
       scanning = false;

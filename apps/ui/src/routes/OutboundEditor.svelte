@@ -131,7 +131,6 @@
     gap: var(--s-2);
     max-width: 440px;
   }
-  /* The button lines up with the input, below the field's label. */
   .add > :global(.btn) {
     margin-top: calc(var(--fs-sm) * 1.5 + var(--s-2));
   }

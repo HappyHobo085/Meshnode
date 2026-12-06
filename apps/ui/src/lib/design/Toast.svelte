@@ -5,7 +5,6 @@
   import { dur, easeOut } from "./motion";
 </script>
 
-<!-- Toasts are for success only; errors stay next to the control that failed. -->
 <div class="toasts" role="status" aria-live="polite">
   {#each $toasts as t (t.id)}
     <div class="toast" transition:fly={{ y: 12, duration: dur(160), easing: easeOut }}>

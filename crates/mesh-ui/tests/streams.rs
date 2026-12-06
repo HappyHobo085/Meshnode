@@ -56,7 +56,6 @@ fn in_process(d: &Daemon) -> Arc<Ui> {
 async fn logs_follow_streams_lines() {
     let (d, dir) = daemon().await;
     let ui = in_process(&d);
-    // The test daemon installs no log subscriber, so give it a log file to follow.
     let logs = dir.path().join("logs");
     std::fs::create_dir_all(&logs).unwrap();
     std::fs::write(

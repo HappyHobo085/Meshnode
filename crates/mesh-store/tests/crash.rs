@@ -57,7 +57,6 @@ fn crash_mid_write_leaves_consistent_store() {
         let (tx, rx) = mpsc::channel::<u64>();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                // The harness may print its own lines; only numbers are commits.
                 if let Ok(n) = line.trim().parse::<u64>()
                     && tx.send(n).is_err()
                 {
@@ -83,13 +82,11 @@ fn crash_mid_write_leaves_consistent_store() {
         child.wait().unwrap();
         drop(rx);
 
-        // Reopen and check consistency.
         let clock = ManualClock::new(T0);
         let s = store(dir.path(), 1, &clock);
         let me = node(1);
         let vv = s.version_vector().unwrap();
         let seq = vv.get(&me);
-        // Everything printed was committed; at most the in-flight commit(s) beyond it.
         assert!(seq >= last, "round {round}: vv {seq} < last printed {last}");
         for i in 0..seq {
             assert_eq!(
@@ -99,7 +96,6 @@ fn crash_mid_write_leaves_consistent_store() {
             );
         }
         assert_eq!(s.get("s", &format!("k{seq}")).unwrap(), None);
-        // Every ops row decodes, verifies, and has seq <= vv.
         let items = s.diff_since(&VersionVector::default(), usize::MAX).unwrap();
         let mut ops = 0u64;
         for item in items {

@@ -81,7 +81,6 @@ async fn stdout_routed_to_log() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn long_lines_are_truncated() {
-    // The fixture prints `echo: GET <uri>`, so a 10 KiB query makes that line over 10 KiB.
     let prefix = "echo: GET http://echo.mesh.localhost/?q=";
     let log = run_echo(&format!(
         "http://echo.mesh.localhost/?q={}",
@@ -89,7 +88,6 @@ async fn long_lines_are_truncated() {
     ))
     .await;
     let out = line(&log, prefix);
-    // Exactly the first 4096 bytes of the line are kept.
     assert_eq!(out.matches('x').count(), 4096 - prefix.len(), "{out:.200}");
 }
 
@@ -105,7 +103,6 @@ async fn partial_last_line_is_flushed_when_the_instance_ends() {
 async fn output_past_the_line_cap_is_dropped_with_one_warning() {
     let log = run_echo("http://echo.mesh.localhost/?lines=3000").await;
     let logged = log.lines().filter(|l| l.contains("loop line")).count();
-    // The request's own "echo: GET" line counts toward the same 1000.
     assert_eq!(logged, 999);
     let warnings: Vec<_> = log
         .lines()

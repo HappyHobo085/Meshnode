@@ -102,7 +102,6 @@ pub async fn reset_identity(data: &Path, yes: bool) -> Result<(), CliError> {
         say!("Nothing to reset: {} does not exist.", data.display());
         return Ok(());
     }
-    // Never wipe a directory that is not recognisably a meshd data directory.
     if !data.join(CONFIG_FILE).exists() && !data.join("node.key").exists() {
         return Err(CliError::failed(format!(
             "not a meshd data directory: {}",

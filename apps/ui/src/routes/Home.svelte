@@ -30,8 +30,6 @@
     ),
   );
 
-  // Cards slide in only for members that appear while Home is open, not on first paint.
-  // `known` is bookkeeping only; `fresh` drives the `arrive` flag.
   let known: ReadonlySet<string> | null = null;
   const fresh = new SvelteSet<string>();
   $effect(() => {
@@ -54,7 +52,6 @@
   );
   const gateway = $derived($status?.gatewayUrl ?? null);
   const desktop = $derived(platform !== null && platform !== "android");
-  // "Last seen" is measured from the latest poll.
   const now = $derived.by(() => {
     void $members;
     return Date.now();
@@ -89,7 +86,6 @@
   <section class="hero" aria-labelledby="home-title">
     <div class="hero-main">
       <h1 id="home-title" class="num">{headline}</h1>
-      <!-- The mesh at a glance: one bead per device in its own colour, hollow when offline. -->
       {#if ordered.length > 0}
         <div class="strand" aria-hidden="true">
           {#each ordered as m (m.id)}
@@ -162,7 +158,6 @@
   </section>
 </div>
 
-<!-- Phones: the main action floats above the tab bar. -->
 <a class="fab" href={hrefOf({ name: "add" })} aria-label="Add device">
   <Icon name="plus" size={24} />
 </a>
@@ -191,7 +186,6 @@
     letter-spacing: -0.03em;
   }
 
-  /* The strand: devices as beads on one thread. */
   .strand {
     position: relative;
     display: flex;
@@ -330,7 +324,6 @@
     .open-word {
       display: none;
     }
-    /* The address matters more than its label on a narrow screen. */
     .gw-row {
       flex-wrap: wrap;
       row-gap: var(--s-1);

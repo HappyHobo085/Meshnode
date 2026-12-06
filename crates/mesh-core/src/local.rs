@@ -39,7 +39,6 @@ fn durable_rename(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> 
         } else {
             rename_noreplace(from, to)?;
         }
-        // The rename is durable only once the directory entry is.
         #[cfg(unix)]
         {
             let dir = to.parent().filter(|p| !p.as_os_str().is_empty());
@@ -52,7 +51,6 @@ fn durable_rename(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> 
 /// Renames `from` to `to`, failing with `AlreadyExists` if `to` exists.
 #[cfg(all(not(windows), not(target_os = "android")))]
 fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
-    // A hard link fails if `to` exists, unlike a rename.
     std::fs::hard_link(from, to)?;
     std::fs::remove_file(from)
 }
@@ -68,7 +66,6 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
     };
     let (from, to) = (c(from)?, c(to)?);
-    // SAFETY: both are valid NUL-terminated paths that outlive the call.
     let r = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -104,7 +101,6 @@ fn write_durably(
     owner_only: bool,
 ) -> std::io::Result<()> {
     let tmp = temp_path(path);
-    // A leftover from a crash: start afresh, so `opts` (permissions) apply.
     match std::fs::remove_file(&tmp) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
@@ -116,7 +112,7 @@ fn write_durably(
             crate::winfs::restrict_to_current_user(&tmp)?;
         }
         #[cfg(not(windows))]
-        let _ = owner_only; // Unix: the mode in `opts` does it.
+        let _ = owner_only;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
@@ -158,7 +154,6 @@ pub fn load_or_create_key(dir: &Path) -> Result<SigningKey, NodeError> {
             let seed: [u8; 32] = rand::random();
             match create_private(&path, &seed) {
                 Ok(()) => Ok(SigningKey::from_bytes(&seed)),
-                // Created meanwhile by someone else: use that one.
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => load_or_create_key(dir),
                 Err(e) => Err(e.into()),
             }

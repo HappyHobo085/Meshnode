@@ -90,7 +90,6 @@ async fn corrupt_cache_entry_recompiled() {
 async fn cache_write_failure_still_returns_component() {
     let wasm = fixture("echo");
     let dir = tempfile::tempdir().unwrap();
-    // A file where the cache directory should be: every write fails.
     let blocker = dir.path().join("not-a-dir");
     std::fs::write(&blocker, b"x").unwrap();
     let rt = runtime(CodeCache::Mmap(blocker.join("cache")));

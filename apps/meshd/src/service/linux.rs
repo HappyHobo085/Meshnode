@@ -190,7 +190,6 @@ mod installer {
         if is_installed() {
             return Err(ServiceError::AlreadyInstalled);
         }
-        // Checked before anything changes; it is passed to usermod.
         let installing = installing_user(
             std::env::var("SUDO_USER").ok().as_deref(),
             std::env::var("PKEXEC_UID").ok().as_deref(),
@@ -203,12 +202,10 @@ mod installer {
             run("usermod", &["-aG", SERVICE_NAME, "--", &user])?;
         }
         if data != Path::new(STATE_DIRECTORY) {
-            // systemd only prepares /var/lib/meshnode; another directory is made here.
             std::fs::create_dir_all(data)
                 .map_err(io_err(format!("creating {}", data.display())))?;
             let owner = format!("{SERVICE_NAME}:{SERVICE_NAME}");
             run("chown", &["-R", "--", &owner, &data.display().to_string()])?;
-            // Private to the service account and its group, like StateDirectoryMode in the unit.
             run("chmod", &["0750", "--", &data.display().to_string()])?;
         }
         write_file(
@@ -253,7 +250,6 @@ mod installer {
     }
 
     pub fn uninstall() -> Result<(), ServiceError> {
-        // Only the unit meshd wrote; the package's own unit is the package manager's.
         if !Path::new(UNIT_PATH).exists() {
             return Err(ServiceError::NotInstalled);
         }
@@ -281,7 +277,6 @@ mod installer {
         if !is_installed() {
             return Ok(ServiceStatus::NotInstalled);
         }
-        // `is-active` exits non-zero for every state but active; its output names it.
         let out = output("systemctl", &["is-active", SERVICE_NAME])?;
         Ok(match String::from_utf8_lossy(&out.stdout).trim() {
             "active" | "reloading" => ServiceStatus::Running,
@@ -316,7 +311,6 @@ mod tests {
             installed_from(&units).unwrap(),
             Installed::DataDir("/var/lib/meshnode".into())
         );
-        // The unit meshd installed wins.
         std::fs::write(&own, unit_file(Path::new("/x"), Path::new("/srv/mesh"))).unwrap();
         assert_eq!(
             installed_from(&units).unwrap(),
@@ -397,17 +391,13 @@ mod tests {
     fn installing_user_from_sudo_or_pkexec() {
         let name_of = |uid: u32| (uid == 1000).then(|| "alice".to_owned());
         let user = |sudo, pkexec| installing_user(sudo, pkexec, name_of);
-        // sudo names the user; it wins over pkexec.
         assert_eq!(user(Some("bob"), Some("1000")), Ok(Some("bob".into())));
-        // pkexec (the desktop app's install) gives a uid.
         assert_eq!(user(None, Some("1000")), Ok(Some("alice".into())));
         assert_eq!(user(Some(""), Some("1000")), Ok(Some("alice".into())));
-        // Root, or neither: nobody joins.
         assert_eq!(user(Some("root"), None), Ok(None));
         assert_eq!(user(None, Some("0")), Ok(None));
         assert_eq!(user(None, None), Ok(None));
         assert_eq!(user(None, Some("")), Ok(None));
-        // Refused before anything changes.
         assert!(user(Some("-rf"), None).is_err());
         assert!(user(None, Some("12x")).is_err());
         assert!(user(None, Some("4242")).is_err());

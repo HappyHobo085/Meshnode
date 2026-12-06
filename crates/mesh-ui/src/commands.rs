@@ -131,8 +131,6 @@ impl Ui {
     }
 
     pub async fn join(&self, ticket: String, name: String) -> Result<StatusDto, UiError> {
-        // The ticket alphabet has no whitespace: a ticket wrapped by mail, chat or a terminal
-        // is joined back together.
         let ticket: String = ticket.split_whitespace().collect();
         if mesh_proto::InviteTicket::from_text(&ticket).is_err() {
             return Err(UiError {
@@ -384,7 +382,6 @@ impl Ui {
                     },
                 }
             }
-            // Closing the line channel stops the transport.
             drop(line_rx);
         };
         let (result, ()) = tokio::join!(transport.stream(req, line_tx), forward);

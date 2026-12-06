@@ -77,11 +77,6 @@ pub(crate) async fn serve(
     }
     let timeout = Duration::from_millis(limits.request_timeout_ms);
     let service = ctx.service.clone();
-    // On timeout `run` is dropped, which aborts the guest task (`AbortOnDrop`); a guest
-    // busy in wasm yields every epoch tick, so the abort takes effect at its next yield,
-    // and its epoch callback traps it once `deadline` has passed.
-    // Limits from a validated manifest are at most 300 s; cap absurd values instead of
-    // overflowing `Instant`.
     let deadline = start
         .checked_add(timeout)
         .unwrap_or_else(|| start + Duration::from_secs(86_400));
@@ -120,8 +115,6 @@ async fn run(
         limits,
         outbound,
     } = ctx;
-    // The permits move into the guest task, so the slot and the memory stay taken until
-    // the guest has actually stopped, not merely until this request has been answered.
     let permit = match shared.in_flight.clone().acquire_owned().await {
         Ok(permit) => permit,
         Err(e) => return failed(&service, "in-flight slot", &e),
@@ -150,9 +143,6 @@ async fn run(
     );
     let mut store = Store::new(pre.engine(), state);
     store.limiter(State::limiter);
-    // Every epoch tick the guest yields to the executor, so a spinning guest never holds
-    // a worker thread; once `deadline` has passed (the wait for a slot included) it traps
-    // with `Trap::Interrupt` (`504`).
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |_| {
         if Instant::now() >= deadline {
@@ -215,7 +205,6 @@ async fn run(
             );
             return status(StatusCode::INTERNAL_SERVER_ERROR);
         }
-        // A broken body stream usually means the guest trapped mid-body; report the trap.
         Err(BodyError::Stream(err)) => {
             return match (&mut guest.0).await {
                 Ok(Err(e)) => trapped(&service, &kv_status, &e),

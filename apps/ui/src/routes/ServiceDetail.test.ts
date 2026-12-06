@@ -75,11 +75,9 @@ it("placement_editor_round_trip", async () => {
   open();
   const save = screen.getByRole("button", { name: "Save placement" });
   expect(screen.getByRole("radio", { name: "All hosts" })).toBeChecked();
-  // Nothing changed yet.
   expect(save).toBeDisabled();
 
   await fireEvent.click(screen.getByRole("radio", { name: "Hosts with tags" }));
-  // Tags mode without any tag chosen isn't a placement yet.
   expect(save).toBeDisabled();
   await fireEvent.click(screen.getByRole("button", { name: "desktop" }));
   expect(screen.getByRole("button", { name: "desktop" })).toHaveAttribute("aria-pressed", "true");
@@ -188,7 +186,6 @@ it("purge_requires_typed_name", async () => {
 
 it("undeploy_requires_typed_name_and_says_the_data_stays", async () => {
   open();
-  // After the undeploy, the next poll no longer lists it.
   api.undeploy.mockImplementation(async () => {
     api.services.mockResolvedValue([]);
   });
@@ -203,7 +200,6 @@ it("undeploy_requires_typed_name_and_says_the_data_stays", async () => {
   await fireEvent.click(action);
   expect(api.undeploy).toHaveBeenCalledWith("blog");
   await vi.waitFor(() => expect(get(toasts).map((t) => t.message)).toContain("Undeployed blog"));
-  // The sheet stays, so the data that stayed behind can still be purged.
   await vi.waitFor(() =>
     expect(screen.getByRole("dialog")).toHaveTextContent("blog isn't deployed"),
   );

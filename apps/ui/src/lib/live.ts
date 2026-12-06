@@ -42,8 +42,6 @@ export function openLive(
   start((error) => {
     if (closed) return;
     finished = true;
-    // The daemon refuses a fifth live view after the id is returned, so `busy` usually
-    // arrives here, as the stream's error, rather than as a rejected start.
     if (error?.code === "busy") onState({ kind: "busy", error });
     else onState(error ? { kind: "disconnected", error } : { kind: "ended" });
   }).then(
@@ -53,7 +51,6 @@ export function openLive(
         return;
       }
       handle = h;
-      // An end that raced ahead of the open stays the last word.
       if (!finished) onState({ kind: "live" });
     },
     (e: unknown) => {

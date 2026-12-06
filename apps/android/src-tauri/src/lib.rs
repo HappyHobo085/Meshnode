@@ -18,7 +18,6 @@ use tauri::ipc::Channel;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, State};
 
-// mesh-ffi's UniFFI exports, re-exported from this cdylib (Kotlin loads `meshnode_app`).
 mesh_ffi::uniffi_reexport_scaffolding!();
 
 /// The transport of one call: the in-process node while it runs (on the host's runtime,
@@ -156,7 +155,6 @@ async fn deploy_static_tree(
         let deploy = ui.deploy_static(name, opts, src, tx);
         let forward = async {
             while let Some(done) = rx.recv().await {
-                // A page gone mid-upload does not stop the upload.
                 let _ = progress.send(done);
             }
         };
@@ -173,7 +171,6 @@ async fn deploy_static_tree(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Keeps mesh-ffi's raw JNI exports (`MeshNative.initAndroid`) in the library.
     std::hint::black_box(mesh_ffi::jni_symbols_anchor());
     let builder = tauri::Builder::default();
     #[cfg(mobile)]
@@ -186,7 +183,6 @@ pub fn run() {
             app.manage(StreamRegistry::new());
             Ok(())
         })
-        // A reloaded page has new channels: end the old page's live views.
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Started
                 && let Some(streams) = webview.try_state::<StreamRegistry>()

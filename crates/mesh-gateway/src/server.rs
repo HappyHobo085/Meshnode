@@ -208,7 +208,6 @@ async fn accept_loop(
             },
         };
         while conns.try_join_next().is_some() {}
-        // Past the cap the accepted connection waits here for a free slot.
         let permit = tokio::select! {
             _ = cancel.cancelled() => break,
             p = permits.clone().acquire_owned() => match p {
@@ -259,7 +258,6 @@ async fn serve_conn(
             }
         }
     }
-    // On shutdown, close at once: the linger must not stretch the drain.
     if closing {
         return;
     }
@@ -276,8 +274,6 @@ async fn serve_conn(
 /// still uploading. So: send our FIN, then read and discard until the client closes, or
 /// [`LINGER_TIME`] or [`LINGER_MAX_BYTES`] runs out, whichever comes first.
 async fn linger(mut stream: TcpStream) {
-    // hyper has flushed and shut down its write side already when it ended cleanly;
-    // after an error it may not have, so do it here (a repeat is harmless).
     let _ = stream.shutdown().await;
     let mut buf = vec![0u8; 64 * 1024];
     let mut left = LINGER_MAX_BYTES;

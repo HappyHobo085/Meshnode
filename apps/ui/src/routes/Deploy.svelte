@@ -78,9 +78,6 @@
     void platformReady.then((p) => (platform = p));
   });
 
-  // Set when a service detail asked for a new payload. Its name is fixed and its kind cannot
-  // change; a gone service has neither, so both kinds are offered. `redeployPending` means the
-  // target has been taken from the store but a sending/done deploy got in the way of using it.
   let target = $state<RedeployTarget | null>(null);
   let redeployPending = false;
   let step = $state<Step>("source");
@@ -92,15 +89,12 @@
   let picking = $state<Kind | null>(null);
   let pickError = $state<UiError | null>(null);
 
-  // The deploy itself lives in a store (lib/deploy.ts), so closing this sheet or leaving the
-  // screen never loses it: a running deploy shows here whenever the sheet is open.
   const current = $derived($deployState);
   const view: View = $derived(
     current?.status === "sending" ? "sending" : current?.status === "done" ? "done" : step,
   );
   const failure = $derived(current?.status === "failed" ? (current.error ?? null) : null);
 
-  // An invalid name (e.g. one supplied in a URL) still needs the name step to fix it.
   const redeploy = $derived(target !== null && validServiceName(target.name));
   const existing = $derived($services.find((s) => s.name === name.trim()) ?? null);
   const hosts = $derived(hostMembers($members));
@@ -144,7 +138,6 @@
     step = "placement";
   }
 
-  // Every opening starts at the first step, unless a redeploy or a failure is waiting.
   $effect(() => {
     if (!open) return;
     untrack(() => {
@@ -159,15 +152,12 @@
       }
     });
     const release = watchDeploy();
-    // A bare link or browser Back closes the sheet without calling close(); this covers them.
     return () => {
       release();
       rearmTarget();
     };
   });
 
-  // A deploy that fails while the sheet is open lands back on its placement step. A pending
-  // redeploy keeps its own name: a failure from another service must not take it over.
   $effect(() => {
     if (open && !target && $deployState?.status === "failed") untrack(adopt);
   });
@@ -194,22 +184,18 @@
         path =
           kind === "static" ? await api.desktop.pickFolder() : await api.desktop.pickFile("wasm");
       }
-      // Cancelling the picker is a choice, not an error: stay here, quietly.
       if (!path) return;
       source = { kind, path };
       nameError = null;
       redeployPending = false;
       if (target) {
-        // The service's name and placement are fixed; only its payload changes.
         name = target.name;
         if (redeploy) {
           placement = target.placement ?? { kind: "allHosts" };
           placementTouched = true;
           step = "placement";
-          // The activated button is gone on this step; focus the new step's heading.
           void focus(whereId);
         } else {
-          // An invalid name from a URL must be made good before anything is deployed.
           nameError = NAME_RULE;
           step = "name";
           void focus(nameId);
@@ -236,7 +222,6 @@
     }
     name = n;
     nameError = null;
-    // A new version of an existing service keeps its placement unless changed here.
     if (!placementTouched) placement = existing?.placement ?? { kind: "allHosts" };
     step = "placement";
   }
@@ -244,19 +229,16 @@
   async function deploy() {
     if (!source) return;
     const opts: DeployOptsDto = {
-      // Redeploying keeps the service's limits and outbound list (edited in its detail).
       limits: existing?.limits ?? DEFAULT_LIMITS,
       placement,
       outbound: existing?.outbound ?? [],
     };
     const p = platform ?? (await platformReady);
-    // Refused while another deploy is sending (the sheet shows that one instead).
     startDeploy({ name, kind: source.kind, path: source.path, opts, platform: p });
   }
 
   /** Start again from the first step, forgetting a finished deploy. */
   function another() {
-    // Re-arm before dismissing: the outcome that displaced the target lives in that state.
     rearmTarget();
     dismissDeploy();
     reset({ rearm: false });
@@ -275,9 +257,7 @@
   }
 
   function close() {
-    // Re-arm before dismissing: closing this way and route changes must behave the same.
     rearmTarget();
-    // "Done" has been seen; a failure stays (the Services list keeps showing it).
     if (get(deployState)?.status === "done") dismissDeploy();
     onclose();
   }
@@ -426,7 +406,6 @@
     min-width: 0;
   }
 
-  /* The three steps: a real sequence, so numbered. */
   .steps {
     display: flex;
     gap: var(--s-5);
@@ -500,13 +479,11 @@
     }
   }
 
-  /* The two kinds of thing you can deploy, as large choices. */
   .sources {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
     gap: var(--s-3);
   }
-  /* One permitted kind still reads as one choice, not a full-width banner. */
   .sources.one {
     grid-template-columns: minmax(0, 340px);
   }
@@ -609,8 +586,6 @@
     overflow-wrap: anywhere;
   }
 
-  /* Progress: the total isn't known until every file is read, so the bar moves
-     without claiming a percentage; the bytes read so far are the honest number. */
   .sending {
     display: grid;
     gap: var(--s-3);
@@ -639,7 +614,6 @@
       transform: translateX(280%);
     }
   }
-  /* Without motion, a still, full-width bar: work is under way, no pretend position. */
   @media (prefers-reduced-motion: reduce) {
     .bar-fill {
       width: 100%;
@@ -684,7 +658,6 @@
     color: var(--surface);
     animation: mesh-arrive var(--dur-3) var(--ease-out) both;
   }
-  /* "Open" is a link (it changes the route) drawn as a secondary button. */
   .open {
     display: inline-flex;
     align-items: center;

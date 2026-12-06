@@ -63,7 +63,7 @@ async fn frame_truncated_is_io_error_and_garbage_is_proto() {
 
     let (mut a, mut b) = tokio::io::duplex(64);
     a.write_all(&2u32.to_be_bytes()).await.unwrap();
-    a.write_all(&[99, 99]).await.unwrap(); // bad version byte
+    a.write_all(&[99, 99]).await.unwrap();
     let r: Result<Option<String>, _> = read_frame(&mut b, 1024).await;
     assert!(matches!(r, Err(FrameError::Proto(_))));
 }
@@ -135,7 +135,6 @@ async fn dial(snap: Arc<MembershipSnapshot>) -> (Connection, Router, iroh::Endpo
     let d2 = tempfile::tempdir().unwrap();
     let server = build_endpoint(&cfg(d1.path()), &key(1)).await.unwrap();
     let (_tx, rx) = watch::channel(snap);
-    // Keep the sender alive for the whole test.
     std::mem::forget(_tx);
     let router = Router::builder(server.clone())
         .accept(ALPN_SYNC, Gate::new(Echo, rx))

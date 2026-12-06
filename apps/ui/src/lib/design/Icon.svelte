@@ -1,5 +1,4 @@
 <script lang="ts" module>
-  // 24×24 line icons, drawn for Meshnode at a 1.75 stroke. Each is a list of SVG path data.
   const PATHS = {
     home: ["M4 10.5 12 4l8 6.5", "M6 9v10h4.5v-5h3v5H18V9"],
     services: ["M4 6.5h16v4H4z", "M4 13.5h16v4H4z", "M7.5 8.5h.01", "M7.5 15.5h.01"],

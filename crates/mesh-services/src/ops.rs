@@ -211,7 +211,6 @@ impl Services {
         if let Some(e) = module_too_large(wasm.len() as u64) {
             return Err(ServicesError::InvalidComponent(e));
         }
-        // An invalid component fails here, before anything is stored.
         let hash = *blake3::hash(&wasm).as_bytes();
         self.shared
             .runtime

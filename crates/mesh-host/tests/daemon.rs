@@ -87,8 +87,6 @@ impl D {
 }
 
 async fn start_in(dir: TempDir, mut cfg: HostConfig) -> D {
-    // `free_port` races with parallel tests: when the gateway cannot bind, try a fresh port
-    // (up to 3 attempts in all).
     let mut attempt = 1;
     let daemon = loop {
         let r = timeout(
@@ -270,12 +268,10 @@ async fn uninitialised_accepts_only_init_join() {
     ] {
         assert_error(&d.req(req).await, ErrorCode::WrongState);
     }
-    // Config works without a mesh.
     assert!(matches!(
         d.req(AdminRequest::ConfigGet { key: None }).await,
         AdminResponse::Config(_)
     ));
-    // A bad ticket is an argument error, and leaves the daemon uninitialised.
     let r = d
         .req(AdminRequest::Join {
             ticket: "not a ticket".into(),
@@ -284,7 +280,6 @@ async fn uninitialised_accepts_only_init_join() {
         .await;
     assert_error(&r, ErrorCode::InvalidArgument);
     assert_eq!(d.status().await.state, DaemonState::Uninitialised);
-    // Init starts the node in place; a second Init is refused.
     let r = d.req(AdminRequest::Init { name: "pc".into() }).await;
     assert_eq!(r, AdminResponse::Ok);
     assert_eq!(d.status().await.state, DaemonState::Running);
@@ -304,13 +299,10 @@ async fn init_then_status_running() {
     assert_eq!((s.members_total, s.members_online, s.services), (1, 1, 0));
     assert_eq!(s.gateway, Some(d.gateway().to_string()));
     assert_eq!(s.data_dir, d.data().display().to_string());
-    // The gateway serves its status page.
     let (code, body) = http_get(d.gateway(), "127.0.0.1", "/status.json").await;
     assert_eq!(code, 200, "{body}");
-    // The name was written to meshd.toml.
     let cfg = HostConfig::load_or_default(d.data()).unwrap();
     assert_eq!(cfg.name, "pc");
-    // A restart opens the existing mesh directly.
     let node_id = s.node_id;
     let dir = d.stop().await;
     let d = start_in(dir, cfg).await;
@@ -340,7 +332,6 @@ async fn every_request_against_real_daemon() {
         cfg
     })
     .await;
-    // The retry may have picked a different mapped port: read it back.
     let mapped = d.status().await.ports[0].0;
     let me = d.status().await.node_id.unwrap();
     assert_eq!(
@@ -348,7 +339,6 @@ async fn every_request_against_real_daemon() {
         vec![(mapped, "counter".to_string())]
     );
 
-    // Members, invite, set-info, set-tags-of.
     match d.req(AdminRequest::Members).await {
         AdminResponse::Members(m) => {
             assert_eq!(m.len(), 1);
@@ -365,7 +355,6 @@ async fn every_request_against_real_daemon() {
         })
         .await;
     assert_eq!(r, AdminResponse::Ok);
-    // set-tags-of keeps the name it sees in the membership, so let set-info land first.
     wait_for("set-info applied", || async {
         d.status().await.name.as_deref() == Some("pc2")
     })
@@ -384,7 +373,6 @@ async fn every_request_against_real_daemon() {
     .await;
     assert_eq!(HostConfig::load_or_default(d.data()).unwrap().name, "pc2");
 
-    // Deploy the counter and call it through the gateway, on the main and mapped ports.
     let wasm = mesh_runtime::test_fixtures::fixture("counter");
     let m = manifest_of(
         d.req(AdminRequest::DeployWasm {
@@ -401,7 +389,6 @@ async fn every_request_against_real_daemon() {
     let mapped_addr = SocketAddr::from(([127, 0, 0, 1], mapped));
     let (code, body) = http_get(mapped_addr, "127.0.0.1", "/").await;
     assert_eq!((code, body.as_str()), (200, "2"));
-    // An invalid component is an argument error.
     let r = d
         .req(AdminRequest::DeployWasm {
             name: "bad".into(),
@@ -411,7 +398,6 @@ async fn every_request_against_real_daemon() {
         .await;
     assert_error(&r, ErrorCode::InvalidArgument);
 
-    // Deploy a static site from uploaded files; the staging directory is cleaned up.
     let src = tempfile::tempdir().unwrap();
     let files: Vec<(FileMeta, PathBuf)> = [("index.html", "hello site"), ("a/b.txt", "deep")]
         .iter()
@@ -442,7 +428,6 @@ async fn every_request_against_real_daemon() {
     let (code, body) = http_get(d.gateway(), "site.mesh.localhost", "/a/b.txt").await;
     assert_eq!((code, body.as_str()), (200, "deep"));
 
-    // set-placement, set-outbound, set-limits each write a new manifest version.
     let m = manifest_of(
         d.req(AdminRequest::SetPlacement {
             name: "counter".into(),
@@ -485,7 +470,6 @@ async fn every_request_against_real_daemon() {
     );
     assert_eq!(d.status().await.services, 2);
 
-    // Undeploy and purge.
     let r = d
         .req(AdminRequest::Undeploy {
             name: "site".into(),
@@ -503,7 +487,6 @@ async fn every_request_against_real_daemon() {
     })
     .await;
 
-    // Config get and set.
     match d
         .req(AdminRequest::ConfigGet {
             key: Some("name".into()),
@@ -530,7 +513,6 @@ async fn every_request_against_real_daemon() {
         .await;
     assert!(matches!(r, AdminResponse::ConfigSet { .. }), "{r:?}");
 
-    // Logs: the tail of the newest log file, then followed lines.
     let logs = d.data().join("logs");
     std::fs::create_dir_all(&logs).unwrap();
     std::fs::write(logs.join("meshd.log.2000-01-01"), "old\n").unwrap();
@@ -567,10 +549,8 @@ async fn every_request_against_real_daemon() {
 async fn reset_identity_only_when_removed() {
     let (a, b) = pair().await;
     let b_id = b.status().await.node_id.unwrap();
-    // Running: refused.
     let r = b.req(AdminRequest::ResetIdentity { confirm: true }).await;
     assert_error(&r, ErrorCode::WrongState);
-    // A removes B; B sees it is removed.
     assert_eq!(
         a.req(AdminRequest::Remove { id: b_id }).await,
         AdminResponse::Ok
@@ -584,7 +564,6 @@ async fn reset_identity_only_when_removed() {
     let s = b.status().await;
     assert_eq!((s.state, s.node_id), (DaemonState::Uninitialised, None));
     assert!(b.daemon.gateway_addr().is_none());
-    // Only meshd.toml, the logs, the admin socket and the lock file are left.
     for e in entries(b.data()) {
         assert!(
             ["meshd.toml", "logs", "admin.sock", "meshd.lock"].contains(&e.as_str()),
@@ -592,13 +571,11 @@ async fn reset_identity_only_when_removed() {
         );
     }
     assert!(b.data().join("meshd.toml").exists());
-    // B can found a new mesh with a new identity.
     assert_eq!(
         b.req(AdminRequest::Init { name: "b2".into() }).await,
         AdminResponse::Ok
     );
     assert_ne!(b.status().await.node_id, Some(b_id));
-    // Removing an unknown member is NotFound; the last host cannot be removed.
     let a_id = a.status().await.node_id.unwrap();
     let r = a
         .req(AdminRequest::Remove {
@@ -632,7 +609,6 @@ async fn config_set_validation() {
     ] {
         assert_error(&d.req(set(k, v)).await, ErrorCode::InvalidArgument);
     }
-    // `name` applies at once.
     let r = d.req(set("name", "renamed")).await;
     assert_eq!(
         r,
@@ -644,7 +620,6 @@ async fn config_set_validation() {
         d.status().await.name.as_deref() == Some("renamed")
     })
     .await;
-    // `gateway.listen` needs a restart, and is saved.
     let r = d.req(set("gateway.listen", "127.0.0.1:7999")).await;
     assert_eq!(
         r,
@@ -686,7 +661,6 @@ async fn shutdown_within_20s() {
         http_get(d.gateway(), "counter.mesh.localhost", "/").await.0,
         200
     );
-    // An idle gateway connection and a following log tail stay open across the shutdown.
     let _idle = TcpStream::connect(d.gateway()).await.unwrap();
     let mut follower = d.client().await;
     let follow = tokio::spawn(async move {
@@ -715,7 +689,6 @@ async fn shutdown_within_20s() {
         .await
         .expect("log follower ended")
         .unwrap();
-    // Everything was released: the same data directory starts again, Running.
     let cfg = HostConfig::load_or_default(dir.path()).unwrap();
     let d = start_in(dir, cfg).await;
     assert_eq!(d.status().await.state, DaemonState::Running);
@@ -735,7 +708,6 @@ async fn second_daemon_on_same_data_dir_refused() {
             d.data().display()
         )
     );
-    // The first one is unaffected.
     assert_eq!(d.status().await.state, DaemonState::Running);
     d.stop().await;
 }
@@ -793,7 +765,6 @@ async fn incompatible_start_writes_start_error() {
     let written = std::fs::read_to_string(&error_file).expect("start-error.txt written");
     assert_eq!(written.trim_end(), e.to_string());
     assert!(written.contains("store schema"), "{written}");
-    // A matching store again: the next start succeeds and removes the file.
     mesh_store::test_hooks::set_schema(&store, mesh_store::SCHEMA_VERSION).unwrap();
     let d = start_in(dir, cfg).await;
     assert!(
@@ -814,8 +785,6 @@ async fn other_start_failure_removes_a_stale_start_error() {
     let r = Daemon::start_with(dir.path().to_path_buf(), cfg.clone(), TestOptions::fast()).await;
     assert!(r.err().expect("refused").is_incompatible());
     assert!(error_file.exists(), "start-error.txt written");
-    // The store is fixed, but the gateway port is taken: a different failure, so the old
-    // reason must not stay behind.
     mesh_store::test_hooks::set_schema(&store, mesh_store::SCHEMA_VERSION).unwrap();
     let blocker = std::net::TcpListener::bind(cfg.gateway.listen).unwrap();
     let r = Daemon::start_with(dir.path().to_path_buf(), cfg, TestOptions::fast()).await;
@@ -838,7 +807,6 @@ async fn gateway_port_in_use_fails_start_then_restarts() {
         .expect("start refused while the port is taken")
         .to_string();
     assert!(err.contains(&addr.to_string()), "{err}");
-    // The failed start released the store and the endpoint: freeing the port is enough.
     drop(blocker);
     let d = start_in(dir, cfg).await;
     assert_eq!(d.status().await.state, DaemonState::Running);
@@ -892,7 +860,6 @@ async fn probe_reports_samples() {
     let (a, b) = pair().await;
     let id = peer_hex(&a).await;
     let mut c = a.client().await;
-    // A prefix is enough, in any case.
     let prefix = id[..8].to_uppercase();
     let lines: Vec<Vec<String>> = timeout(
         T,
@@ -960,7 +927,6 @@ async fn probe_stops_when_the_client_leaves() {
         assert!(first[0].starts_with("seq=1 "), "{first:?}");
     }
     drop(c);
-    // The probe is gone: a shutdown is not held up by it.
     timeout(Duration::from_secs(20), a.stop())
         .await
         .expect("shutdown after a probe");
@@ -1009,7 +975,6 @@ async fn meshd_client_role_does_not_store_service_data() {
     .unwrap();
     assert_eq!(manifest_of(r).name, "site");
     wait_ready(&a, "site").await;
-    // Some service-side data on the host, outside `_mesh`.
     let ha = a.daemon.node_handle_for_test().unwrap();
     ha.store().set("svc", "k", b"v".to_vec()).await.unwrap();
 
@@ -1033,7 +998,6 @@ async fn meshd_client_role_does_not_store_service_data() {
     assert_eq!(r, AdminResponse::Ok);
     let hb = b.daemon.node_handle_for_test().unwrap();
     assert_eq!(hb.scope(), mesh_proto::Scope::client());
-    // B knows the site (its manifest is in `_mesh`) and caught up with A's ops.
     wait_for("B caught up with A", || async {
         let ia = ha.node_id();
         let want = ha
@@ -1064,7 +1028,6 @@ async fn meshd_client_role_does_not_store_service_data() {
         "the client stores {sizes:?}"
     );
     assert_eq!(hb.store().get("svc", "k").await.unwrap(), None);
-    // Final review I1: purge needs a full replica; refused as a state error, nothing written.
     let r = b
         .req(AdminRequest::Purge {
             name: "site".into(),
@@ -1085,7 +1048,6 @@ async fn declare_fresh_through_daemon() {
         ErrorCode::WrongState,
     );
     u.stop().await;
-    // A founder on a manual clock, 81 days later: stale (no other host to sync with).
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

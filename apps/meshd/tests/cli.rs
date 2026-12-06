@@ -108,7 +108,6 @@ fn init_local_then_status_through_daemon() {
         serde_json::from_str(&stdout(&meshd(dir.path(), &["status", "--json"]))).unwrap();
     assert_eq!(v["name"], "pc");
     assert_eq!(v["state"], "Running");
-    // Init through the daemon again is refused with the daemon's message.
     let o = meshd(dir.path(), &["init", "--name", "again"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(
@@ -127,7 +126,6 @@ fn join_bad_ticket_readable_error() {
     assert!(!err.contains("panicked"), "{err}");
     assert!(!err.trim().is_empty());
     assert!(err.to_lowercase().contains("ticket"), "{err}");
-    // Nothing was created.
     assert!(!dir.path().join("mesh.json").exists());
 }
 
@@ -148,7 +146,6 @@ fn tags_and_nodes_mutually_exclusive() {
         &["set-placement", "site", "--tags", "a", "--nodes", "ab"],
     );
     assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
-    // An unknown command is a usage error too.
     assert_eq!(meshd(dir.path(), &["frobnicate"]).status.code(), Some(2));
 }
 
@@ -166,7 +163,6 @@ fn json_output_parses() {
     let o = meshd(dir.path(), &["members", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
     assert_eq!(v.as_array().unwrap().len(), 1);
-    // The plain table lists the member too.
     let o = meshd(dir.path(), &["members"]);
     assert!(stdout(&o).contains("pc"), "{}", stdout(&o));
     let o = meshd(dir.path(), &["config", "get", "name"]);
@@ -357,7 +353,6 @@ fn local_join_success_and_failure_leave_a_reusable_dir() {
     let cfg = std::fs::read_to_string(joiner.path().join("meshd.toml")).unwrap();
     assert!(cfg.contains("laptop"), "{cfg}");
 
-    // The ticket was single-use: a second joiner is refused and its directory stays clean.
     let again = offline_dir();
     let o = meshd(again.path(), &["join", &ticket, "--name", "third"]);
     assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
@@ -376,7 +371,6 @@ fn probe_all_failed_exits_2() {
     let _host = start_daemon(host_dir.path());
     let o = meshd(host_dir.path(), &["invite", "--ttl", "10m"]);
     let ticket = stdout(&o).lines().next().unwrap().trim().to_string();
-    // The joiner never runs, so it cannot answer.
     let joiner = offline_dir();
     let o = meshd(joiner.path(), &["join", &ticket, "--name", "laptop"]);
     assert_eq!(o.status.code(), Some(0), "{} {}", stdout(&o), stderr(&o));
@@ -464,7 +458,6 @@ fn declare_fresh_needs_yes() {
         "{err}"
     );
     assert!(err.contains("--yes"), "{err}");
-    // With --yes it goes to the daemon.
     let o = meshd(dir.path(), &["declare-fresh", "--yes"]);
     assert_eq!(o.status.code(), Some(3));
     assert_eq!(stderr(&o).trim(), NOT_RUNNING);

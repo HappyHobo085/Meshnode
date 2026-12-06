@@ -54,12 +54,10 @@ async fn kv_semantics_all_calls() {
     let kv = Arc::new(MemKv::default());
     let ok = |s: &str| (200, s.to_string());
 
-    // Counter: each request is a fresh instance, the value lives in the backend.
     assert_eq!(get(&rt, &svc, &kv, "/").await, ok("1"));
     assert_eq!(get(&rt, &svc, &kv, "/").await, ok("2"));
     assert_eq!(kv.get("n").await.unwrap(), Some(b"2".to_vec()));
 
-    // set / get / del.
     assert_eq!(get(&rt, &svc, &kv, "/get?k=a/1").await.0, 404);
     assert_eq!(get(&rt, &svc, &kv, "/set?k=a/1&v=one").await, ok("ok"));
     assert_eq!(get(&rt, &svc, &kv, "/set?k=a/2&v=two").await, ok("ok"));
@@ -68,7 +66,6 @@ async fn kv_semantics_all_calls() {
     assert_eq!(get(&rt, &svc, &kv, "/del?k=a/2").await, ok("ok"));
     assert_eq!(get(&rt, &svc, &kv, "/get?k=a/2").await.0, 404);
 
-    // list-keys with prefix and start-after.
     assert_eq!(get(&rt, &svc, &kv, "/list?prefix=a/").await, ok("a/1"));
     assert_eq!(
         get(&rt, &svc, &kv, "/list?prefix=&after=a/1").await,
@@ -80,7 +77,6 @@ n")
         ok("a/1")
     );
 
-    // set-ordered: the higher order wins regardless of arrival; no value deletes.
     assert_eq!(
         get(&rt, &svc, &kv, "/ordered?k=o&o=2&v=two").await,
         ok("ok")
@@ -93,7 +89,6 @@ n")
     assert_eq!(get(&rt, &svc, &kv, "/ordered?k=o&o=3").await, ok("ok"));
     assert_eq!(get(&rt, &svc, &kv, "/get?k=o").await.0, 404);
 
-    // Grow-only sets.
     for m in ["m2", "m1", "m3"] {
         assert_eq!(
             get(&rt, &svc, &kv, &format!("/setadd?s=s&m={m}")).await,
@@ -108,7 +103,6 @@ n")
         ok("m2")
     );
 
-    // node-id is the context's node id.
     assert_eq!(get(&rt, &svc, &kv, "/nodeid").await, ok(&"07".repeat(32)));
 }
 
@@ -148,7 +142,6 @@ async fn kv_errors_map_to_507_503_500() {
             status,
             "{err:?}"
         );
-        // The node keeps serving once the backend recovers.
         kv.fail_with(None);
         assert_eq!(get(&rt, &svc, &kv, "/").await, (200, "1".to_string()));
     }
@@ -199,12 +192,10 @@ async fn guest_local_roundtrip() {
     assert_eq!(get(&rt, &svc, &kv, "/lget?k=n").await.0, 404);
     assert_eq!(get(&rt, &svc, &kv, "/lset?k=n&v=one").await, ok("ok"));
     assert_eq!(get(&rt, &svc, &kv, "/lget?k=n").await, ok("one"));
-    // Local entries are not in the replicated store.
     assert_eq!(get(&rt, &svc, &kv, "/get?k=n").await.0, 404);
     assert_eq!(kv.get("n").await.unwrap(), None);
     assert_eq!(kv.local_get("n").await.unwrap(), Some(b"one".to_vec()));
 
-    // TTL: visible before the deadline, gone at it.
     assert_eq!(get(&rt, &svc, &kv, "/lset?k=t&v=x&ttl=500").await, ok("ok"));
     kv.set_now_ms(1_499);
     assert_eq!(get(&rt, &svc, &kv, "/lget?k=t").await, ok("x"));
@@ -214,14 +205,12 @@ async fn guest_local_roundtrip() {
     assert_eq!(get(&rt, &svc, &kv, "/ldel?k=n").await, ok("ok"));
     assert_eq!(get(&rt, &svc, &kv, "/lget?k=n").await.0, 404);
 
-    // A cap breach is an `err` the guest sees, not a trap.
     let big = Bytes::from(vec![b'x'; 64 * 1024 + 1]);
     let (status, body) = call(&rt, &svc, &kv, "POST", "/lset?k=big", big).await;
     assert_eq!(status, 200);
     assert!(body.starts_with("err: "), "{body}");
     assert_eq!(kv.local_get("big").await.unwrap(), None);
 
-    // Backend failures trap with the mapped status, as for `store`.
     kv.fail_with(Some(KvError::Rebootstrapping));
     assert_eq!(get(&rt, &svc, &kv, "/lget?k=n").await.0, 503);
     kv.fail_with(None);

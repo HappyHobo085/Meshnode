@@ -136,7 +136,6 @@ impl InProcessAdmin {
     }
 
     async fn run(&self, req: AdminRequest, data: Vec<Vec<u8>>) -> AdminResponse {
-        // No lines are expected; a backend that sends some finds the channel closed.
         let (tx, _) = mpsc::channel(1);
         let io = RequestIo::in_memory(&req, data, tx);
         into_response(dispatch(&*self.backend, req, io).await)

@@ -25,7 +25,6 @@ const self = member({ id: "a", name: "Desk", isSelf: true });
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // Only the countdown's interval is faked; promises and testing-library's polling stay real.
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   t = T0;
   members.set([self]);
@@ -47,7 +46,6 @@ async function seconds(n: number) {
 
 it("add_device_shows_qr_and_counts_down", async () => {
   const { container } = render(AddDevice, { now });
-  // Defaults: host, 15 minutes.
   expect(screen.getByRole("radio", { name: /host/i })).toBeChecked();
   expect(screen.getByRole("radio", { name: "15 min" })).toBeChecked();
   await fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
@@ -55,7 +53,6 @@ it("add_device_shows_qr_and_counts_down", async () => {
 
   const timer = await screen.findByRole("timer");
   expect(timer).toHaveTextContent("15:00");
-  // The QR is rebuilt from the viewBox and path data only.
   const qr = container.querySelector("svg.qr")!;
   expect(qr.getAttribute("viewBox")).toBe("0 0 29 29");
   expect(qr.querySelector("path")?.getAttribute("d")).toBe("M4 4h7v1h-7zM12 4h1v1h-1z");
@@ -78,7 +75,6 @@ it("add_device_detects_new_member", async () => {
   render(AddDevice, { now });
   await fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
   await screen.findByRole("timer");
-  // A poll that brings nothing new changes nothing.
   members.set([self]);
   await tick();
   expect(screen.queryByText(/joined/)).toBeNull();

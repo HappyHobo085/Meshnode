@@ -66,7 +66,6 @@ fn ordered_write_beats_newer_plain_hlc_only_when_order_higher() {
     assert_eq!(e.seq, 1);
     s.set_ordered("s", "k", &[6], Some(b"newest")).unwrap();
     assert_eq!(s.get("s", "k").unwrap(), Some(b"newest".to_vec()));
-    // A plain write has the empty order, which loses to any non-empty order.
     s.set("s", "k", b"plain").unwrap();
     assert_eq!(s.get("s", "k").unwrap(), Some(b"newest".to_vec()));
 }
@@ -115,8 +114,6 @@ fn set_add_is_idempotent_and_members_sorted() {
 
 #[test]
 fn set_members_sorted_when_one_member_prefixes_another() {
-    // The encoding is member ‖ origin, so a member's rows can sort after a longer
-    // member that extends it; set_members must still return byte-sorted order.
     let (dir, clock) = setup();
     let s = store(dir.path(), 1, &clock);
     let members: [&[u8]; 5] = [b"ab", b"a", b"", b"a\x00", b"b"];
@@ -127,7 +124,6 @@ fn set_members_sorted_when_one_member_prefixes_another() {
     let mut expected: Vec<Vec<u8>> = members.iter().map(|m| m.to_vec()).collect();
     expected.sort();
     assert_eq!(all, expected);
-    // Paging through yields the same sequence.
     let mut paged = Vec::new();
     let mut after: Option<Vec<u8>> = None;
     loop {
@@ -222,7 +218,7 @@ fn local_write_over_limit_is_rejected() {
         s.set_add("s\0", "m", b"v"),
         Err(StoreError::Proto(_))
     ));
-    assert_eq!(s.version_vector().unwrap().get(&s.node_id()), 0); // nothing was consumed (helper: next_seq - 1)
+    assert_eq!(s.version_vector().unwrap().get(&s.node_id()), 0);
     let op = s.set("s", "k", b"ok").unwrap();
     assert_eq!(op.body.seq, 1);
 }
@@ -301,7 +297,6 @@ fn store_is_send_sync() {
     assert_send_sync::<Store>();
 }
 
-// ---------------------------------------------------------------------------
 // Remote apply (Task 4)
 
 const DAY_MS: u64 = 86_400_000;
@@ -371,7 +366,6 @@ fn bad_signature_rejected_and_not_counted() {
     assert_eq!(b.vv_of(a.node_id()).unwrap(), 0);
     assert_eq!(b.get("s", "k").unwrap(), None);
     assert_eq!(b.pending_len().unwrap(), 0);
-    // The genuine op still applies afterwards.
     op.sig[0] ^= 1;
     assert_eq!(b.apply(op, &AcceptAll).unwrap(), Outcome::Applied);
 }
@@ -494,8 +488,6 @@ fn unknown_origin_deferred_until_member() {
 
 #[test]
 fn drain_rechecks_origin_of_unblocked_ops() {
-    // Op 2 waits on a gap; op 1 arrives under an acceptor that does not know the origin
-    // yet, so both stay pending until a retry with the origin as a member.
     let (dir, clock) = setup();
     let b = store(dir.path(), 2, &clock);
     let a = node(1);
@@ -517,8 +509,6 @@ fn drain_rechecks_origin_of_unblocked_ops() {
 
 #[test]
 fn drained_op_is_judged_again() {
-    // Op 2 was deferred for a gap under a permissive acceptor; when op 1 arrives under a
-    // stricter acceptor that only admits op 1, op 2 stays pending (now as UnknownOrigin).
     struct OnlySeq1;
     impl Acceptor for OnlySeq1 {
         fn judge(&self, op: &OpBody, _view: &ReadView<'_>) -> Verdict {
@@ -559,7 +549,6 @@ fn skew_deferred_then_applied_when_clock_catches_up() {
     clock_b.advance(2);
     assert_eq!(b.retry_pending(&AcceptAll).unwrap(), 1);
     assert_eq!(b.get("s", "k").unwrap(), Some(b"v".to_vec()));
-    // The observed HLC raised B's clock.
     assert!(b.set("s", "j", b"w").unwrap().body.hlc > op.body.hlc);
 }
 
@@ -605,7 +594,7 @@ fn retry_keeps_first_seen() {
     assert_eq!(b.pending_len().unwrap(), 1);
     clock.advance(DAY_MS / 2);
     assert_eq!(b.retry_pending(&AcceptAll).unwrap(), 0);
-    assert_eq!(b.pending_len().unwrap(), 1); // exactly 24 h old: kept
+    assert_eq!(b.pending_len().unwrap(), 1);
     clock.advance(1);
     assert_eq!(b.retry_pending(&AcceptAll).unwrap(), 0);
     assert_eq!(b.pending_len().unwrap(), 0);
@@ -636,7 +625,6 @@ fn change_events_after_commit() {
             local: false
         }
     );
-    // A duplicate changes nothing and publishes nothing.
     assert_eq!(b.apply(op, &AcceptAll).unwrap(), Outcome::Duplicate);
     assert!(rx.try_recv().is_err());
 }
@@ -739,14 +727,12 @@ fn acceptor_lists_keys_and_members_inside_the_transaction() {
     let add = a.set_add("_mesh", "members", &node(2).0).unwrap();
     let open = a.set("_mesh", "open/now", b"1").unwrap();
     let op = b.set("s", "k", b"v").unwrap();
-    // The view sees the earlier ops of the same (uncommitted) batch.
     assert_eq!(
         c.apply_batch(vec![add, open, op], &ListingAcceptor)
             .unwrap(),
         vec![Outcome::Applied; 3]
     );
     assert_eq!(c.get("s", "k").unwrap(), Some(b"v".to_vec()));
-    // Without the membership, the op waits.
     let d = store(dir.path(), 4, &clock);
     let op2 = b.set("s", "k", b"w").unwrap();
     assert_eq!(
@@ -757,7 +743,6 @@ fn acceptor_lists_keys_and_members_inside_the_transaction() {
 
 #[test]
 fn echoed_own_ops_raise_next_seq() {
-    // Same node key, fresh DB (DB loss / re-bootstrap): peers echo our seqs 1..=3.
     let (dir, clock) = setup();
     let old_dir = tempfile::tempdir().unwrap();
     let old = store(old_dir.path(), 1, &clock);
@@ -767,7 +752,6 @@ fn echoed_own_ops_raise_next_seq() {
         old.set("s", "k", b"3").unwrap(),
     ];
     let s = store(dir.path(), 1, &clock);
-    // Out of order, so seqs 2 and 3 come in through the drain.
     for i in [2, 1, 0] {
         s.apply(echoed[i].clone(), &AcceptAll).unwrap();
     }
@@ -776,7 +760,6 @@ fn echoed_own_ops_raise_next_seq() {
     let new = s.set("s", "k", b"4").unwrap();
     assert_eq!(new.body.seq, 4);
     assert_eq!(s.get("s", "k").unwrap(), Some(b"4".to_vec()));
-    // The echoed ops' rows are untouched (identical op => Duplicate, not Equivocation).
     for op in echoed {
         assert_eq!(s.apply(op, &AcceptAll).unwrap(), Outcome::Duplicate);
     }
@@ -785,7 +768,6 @@ fn echoed_own_ops_raise_next_seq() {
 
 #[test]
 fn own_op_parked_in_pending_is_never_reused() {
-    // Same node key, fresh DB: a peer echoes our seq 1, written when our clock was ahead.
     let (dir, clock) = setup();
     let old_dir = tempfile::tempdir().unwrap();
     let old_clock = ManualClock::new(T0 + DAY_MS);
@@ -796,7 +778,6 @@ fn own_op_parked_in_pending_is_never_reused() {
         s.apply(echoed, &AcceptAll).unwrap(),
         Outcome::Deferred(DeferReason::Skew)
     );
-    // Seq 1 is held in pending: a local write must not reuse it.
     match s.set("s", "k", b"new") {
         Ok(op) => panic!("local write reused or skipped past a pending own seq: {op:?}"),
         Err(StoreError::Rebootstrapping) => {}
@@ -813,12 +794,10 @@ fn clock_floor_ahead_is_reported() {
     let s = store(dir.path(), 1, &clock);
     assert_eq!(s.clock_floor_ahead_ms(), None);
     s.set("s", "k", b"1").unwrap();
-    // The wall clock goes back; the HLC floor stays.
     clock.set(T0 - mesh_hlc::MAX_SKEW_MS);
     assert_eq!(s.clock_floor_ahead_ms(), None);
     clock.set(T0 - mesh_hlc::MAX_SKEW_MS - 1);
     assert_eq!(s.clock_floor_ahead_ms(), Some(mesh_hlc::MAX_SKEW_MS + 1));
-    // Also after a reopen (the floor is persisted).
     drop(s);
     clock.set(T0 - DAY_MS);
     let s = store(dir.path(), 1, &clock);
@@ -845,7 +824,6 @@ fn concurrent_writes_converge_in_any_order() {
     assert!(b.get("s", "k").unwrap().is_some());
 }
 
-// ---- Task 5: catch-up ----
 
 use mesh_proto::VersionVector;
 use mesh_store::SyncItem;
@@ -877,7 +855,6 @@ fn diff_since_returns_missing_ops_in_origin_seq_order() {
     assert_eq!(vv.get(&b.node_id()), 0);
     let mut theirs = VersionVector::default();
     theirs.set(node(1), 1);
-    // An origin the peer has but we don't is ignored.
     theirs.set(node(9), 4);
     let items = b.diff_since(&theirs, 100).unwrap();
     assert_eq!(
@@ -922,7 +899,6 @@ fn covered_marker_lets_peer_advance() {
     assert!(matches!(&items[1], SyncItem::Covered { origin, upto: 3 } if *origin == node(1)));
     assert!(matches!(&items[2], SyncItem::Op(o) if o.body.seq == 4));
     assert!(matches!(&items[3], SyncItem::Op(o) if o.body.seq == 5));
-    // Limit counts markers too.
     assert_eq!(b.diff_since(&VersionVector::default(), 2).unwrap().len(), 2);
     for item in items {
         match item {
@@ -954,7 +930,6 @@ fn trailing_hole_is_covered_and_invalid_ops_are_served() {
     let items = b.diff_since(&VersionVector::default(), 100).unwrap();
     assert_eq!(items.len(), 3);
     assert!(matches!(&items[2], SyncItem::Covered { upto: 3, .. }));
-    // Peer already has 1..=2: only the marker is sent.
     let mut theirs = VersionVector::default();
     theirs.set(node(1), 2);
     let items = b.diff_since(&theirs, 100).unwrap();
@@ -1001,7 +976,6 @@ fn apply_covered_drains_pending_and_publishes() {
     assert_eq!(b.get("s", "k").unwrap(), Some(b"2".to_vec()));
     assert_eq!(rx.try_recv().unwrap().kind, ChangeKind::Key("k".into()));
     assert_eq!(rx.try_recv().unwrap().kind, ChangeKind::Key("other".into()));
-    // Lower or equal upto is a no-op.
     b.apply_covered(node(1), 2, 3, &AcceptAll).unwrap();
     assert_eq!(b.version_vector().unwrap().get(&node(1)), 3);
 }
@@ -1019,7 +993,6 @@ fn apply_covered_drops_covered_pending() {
     b.apply_covered(node(1), 5, 5, &AcceptAll).unwrap();
     assert_eq!(b.pending_len().unwrap(), 0);
     assert_eq!(b.version_vector().unwrap().get(&node(1)), 5);
-    // The covered op's data was never merged.
     assert_eq!(b.get("s", "k").unwrap(), None);
 }
 
@@ -1031,7 +1004,6 @@ fn apply_covered_for_own_origin_raises_next_seq() {
     s.apply_covered(s.node_id(), 7, 7, &AcceptAll).unwrap();
     assert_eq!(s.version_vector().unwrap().get(&s.node_id()), 7);
     assert_eq!(s.set("s", "k", b"2").unwrap().body.seq, 8);
-    // Not above next_seq: unchanged.
     s.apply_covered(s.node_id(), 3, 7, &AcceptAll).unwrap();
     assert_eq!(s.set("s", "k", b"3").unwrap().body.seq, 9);
 }
@@ -1043,11 +1015,9 @@ fn apply_covered_above_advertised_is_ignored() {
     let b = store(dir.path(), 2, &clock);
     let a1 = a.set("s", "k", b"1").unwrap();
     let _a2 = a.set("s", "k", b"2").unwrap();
-    // The sender advertised vv[a] = 2 in its Hello but claims more is covered.
     b.apply_covered(node(1), 5, 2, &AcceptAll).unwrap();
     assert_eq!(b.version_vector().unwrap().get(&node(1)), 0);
     assert_eq!(b.apply(a1, &AcceptAll).unwrap(), Outcome::Applied);
-    // Within the advertised bound it applies.
     b.apply_covered(node(1), 2, 2, &AcceptAll).unwrap();
     assert_eq!(b.version_vector().unwrap().get(&node(1)), 2);
 }
@@ -1062,9 +1032,7 @@ fn apply_covered_huge_own_upto_is_ignored() {
     s.apply_covered(s.node_id(), u64::MAX / 2 + 1, u64::MAX, &AcceptAll)
         .unwrap();
     assert_eq!(s.version_vector().unwrap().get(&s.node_id()), 1);
-    // Local writes still work.
     assert_eq!(s.set("s", "k", b"2").unwrap().body.seq, 2);
-    // The bound itself is accepted.
     s.apply_covered(s.node_id(), u64::MAX / 2, u64::MAX / 2, &AcceptAll)
         .unwrap();
     assert_eq!(s.version_vector().unwrap().get(&s.node_id()), u64::MAX / 2);
@@ -1083,7 +1051,6 @@ fn version_vector_includes_self_and_full_sync_mark_roundtrips() {
     s.mark_full_sync(1).unwrap();
     assert_eq!(s.last_full_sync_ms().unwrap(), Some(T0 + 5));
     assert_eq!(s.synced_self_seq().unwrap(), Some(1));
-    // A peer cannot confirm seqs this node never wrote; a lower one does not lower it.
     s.mark_full_sync(9).unwrap();
     assert_eq!(s.synced_self_seq().unwrap(), Some(1));
     s.mark_full_sync(0).unwrap();
@@ -1094,7 +1061,6 @@ fn version_vector_includes_self_and_full_sync_mark_roundtrips() {
     assert_eq!(s.synced_self_seq().unwrap(), Some(1));
 }
 
-// ---- Task 6: maintenance ----
 
 use mesh_store::{SETTLE_MS, STALE_MS, TOMBSTONE_TTL_MS};
 
@@ -1143,7 +1109,6 @@ fn compaction_waits_for_settle_period() {
         ]
     );
     assert_eq!(s.get("s", "k").unwrap(), Some(b"2".to_vec()));
-    // Nothing left to compact; the superseded entry went with the row.
     assert_eq!(s.compact().unwrap(), 0);
 }
 
@@ -1166,7 +1131,6 @@ fn compacted_store_feeds_fresh_peer_to_same_reads() {
     let a = store(dir.path(), 1, &clock);
     let b = store(dir.path(), 2, &clock);
     let c = store(dir.path(), 3, &clock);
-    // B's writes come first (older HLC).
     let b_ops = [
         b.set("s", "a", b"b-old").unwrap(),
         b.set("s", "d", b"1").unwrap(),
@@ -1216,7 +1180,6 @@ fn tombstone_gc_after_90_days() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
     let b = store(dir.path(), 2, &clock);
-    // B's older write of k, and B's old tombstone of `live`.
     a.apply(b.set("s", "k", b"w").unwrap(), &AcceptAll).unwrap();
     a.apply(b.delete("s", "live").unwrap(), &AcceptAll).unwrap();
     clock.advance(10);
@@ -1226,23 +1189,19 @@ fn tombstone_gc_after_90_days() {
     a.delete("s", "k").unwrap();
     let mut rx = a.subscribe();
     clock.advance(TOMBSTONE_TTL_MS);
-    // A's own ops of k must be covered by a full sync before they can be GC'd.
     a.mark_full_sync(4).unwrap();
     assert_eq!(a.gc().unwrap(), 0);
     clock.advance(1);
     assert_eq!(a.gc().unwrap(), 1);
     assert_eq!(a.get("s", "k").unwrap(), None);
-    // No reg row of any origin remains (B's older "w" must not reappear).
     assert_eq!(a.get_entry("s", "k").unwrap(), None);
     assert_eq!(a.list_keys("s", "", None, 100).unwrap(), strings(&["live"]));
-    // A key whose winner is live is untouched, even with an old tombstone row under it.
     assert_eq!(a.get("s", "live").unwrap(), Some(b"yes".to_vec()));
     assert!(a.set_contains("s", "m", b"x").unwrap());
     let ev = rx.try_recv().unwrap();
     assert_eq!(ev.ns, "s");
     assert_eq!(ev.kind, ChangeKind::Key("k".into()));
     assert!(rx.try_recv().is_err());
-    // The GC'd ops are served as covered, never as ops.
     let items = a.diff_since(&VersionVector::default(), 100).unwrap();
     assert!(items.iter().all(|i| match i {
         SyncItem::Op(o) => !matches!(&o.body.payload, Payload::Set { key, .. } if key == "k"),
@@ -1262,7 +1221,6 @@ fn gc_without_compaction_does_not_resurrect_on_fresh_peer() {
     a.set("s", "other", b"o").unwrap();
     clock.advance(TOMBSTONE_TTL_MS + 1);
     a.mark_full_sync(4).unwrap();
-    // No compact() ran: the superseded ops of k must not outlive the GC.
     assert_eq!(a.gc().unwrap(), 1);
     feed(
         &c,
@@ -1273,7 +1231,6 @@ fn gc_without_compaction_does_not_resurrect_on_fresh_peer() {
     assert_eq!(c.get_entry("s", "k").unwrap(), None);
     assert_eq!(c.get("s", "other").unwrap(), Some(b"o".to_vec()));
     assert_eq!(c.version_vector().unwrap().get(&node(1)), 4);
-    // Nothing of k is left for compaction either.
     assert_eq!(a.compact().unwrap(), 0);
 }
 
@@ -1300,7 +1257,6 @@ fn export_unsynced_local_ops_after_last_full_sync() {
     let o1 = a.set("s", "k", b"1").unwrap();
     let o2 = a.set_add("s", "m", b"x").unwrap();
     a.apply(b.set("s", "j", b"b").unwrap(), &AcceptAll).unwrap();
-    // Never synced: every own op.
     assert_eq!(
         a.export_unsynced_local_ops().unwrap().items,
         vec![SyncItem::Op(o1), SyncItem::Op(o2)]
@@ -1312,7 +1268,6 @@ fn export_unsynced_local_ops_after_last_full_sync() {
     let o4 = a.set("s", "z", b"z").unwrap();
     a.apply(b.set("s", "j", b"b2").unwrap(), &AcceptAll)
         .unwrap();
-    // Seqs 1..=2 were synced: no marker below the boundary (catch-up brings them back).
     assert_eq!(
         a.export_unsynced_local_ops().unwrap().items,
         vec![SyncItem::Op(o3), SyncItem::Op(o4)]
@@ -1324,8 +1279,6 @@ fn own_write_during_sync_session_is_not_counted_as_synced() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
     a.set("s", "k", b"1").unwrap();
-    // The peer's diff is computed here: it will hold seq 1. Then, still during the
-    // session, A writes seq 2 at the same wall time as the sync completes.
     let o2 = a.set("s", "k", b"2").unwrap();
     a.mark_full_sync(1).unwrap();
     assert_eq!(
@@ -1338,17 +1291,16 @@ fn own_write_during_sync_session_is_not_counted_as_synced() {
 fn export_covers_only_holes_above_the_synced_seq() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
-    a.set("s", "k", b"1").unwrap(); // 1
-    a.set("s", "j", b"1").unwrap(); // 2
+    a.set("s", "k", b"1").unwrap();
+    a.set("s", "j", b"1").unwrap();
     a.mark_full_sync(2).unwrap();
-    a.set("s", "k", b"2").unwrap(); // 3 supersedes 1
-    a.set("s", "j", b"2").unwrap(); // 4 supersedes 2
-    a.set("s", "k", b"3").unwrap(); // 5 supersedes 3
-    let o6 = a.set("s", "j", b"3").unwrap(); // 6 supersedes 4
+    a.set("s", "k", b"2").unwrap();
+    a.set("s", "j", b"2").unwrap();
+    a.set("s", "k", b"3").unwrap();
+    let o6 = a.set("s", "j", b"3").unwrap();
     clock.advance(SETTLE_MS);
     assert_eq!(a.compact().unwrap(), 4);
     let items = a.export_unsynced_local_ops().unwrap().items;
-    // Holes 3..=4 lie above the boundary 2: one marker up to 4, nothing for 1..=2.
     assert!(matches!(
         items.as_slice(),
         [
@@ -1368,7 +1320,6 @@ fn reset_keeps_seq() {
     a.set("s", "j", b"2").unwrap();
     let last = a.set_add("s", "m", b"x").unwrap();
     a.apply(b.set("s", "b", b"b").unwrap(), &AcceptAll).unwrap();
-    // Something pending too (a gap from B).
     let _ = b.set("s", "b", b"b2").unwrap();
     a.apply(b.set("s", "b", b"b3").unwrap(), &AcceptAll)
         .unwrap();
@@ -1388,17 +1339,14 @@ fn reset_keeps_seq() {
     );
     assert_eq!(a.last_full_sync_ms().unwrap(), None);
     assert!(!a.is_stale().unwrap());
-    // Re-bootstrapping: own seqs 1..=3 are not back yet (R18).
     assert!(matches!(
         a.set("s", "k", b"again"),
         Err(StoreError::Rebootstrapping)
     ));
-    // The catch-up brings them back (here: a peer reports them covered).
     a.apply_covered(a.node_id(), 3, 3, &AcceptAll).unwrap();
     let next = a.set("s", "k", b"again").unwrap();
     assert_eq!(next.body.seq, 4);
     assert!(next.body.hlc > last.body.hlc);
-    // Survives a reopen.
     drop(a);
     let a = store(dir.path(), 1, &clock);
     assert_eq!(a.set("s", "k", b"x").unwrap().body.seq, 5);
@@ -1431,7 +1379,6 @@ fn local_write_refused_until_exported_ops_are_reapplied() {
     reapply(&a, items);
     assert_eq!(a.set("s", "k", b"3").unwrap().body.seq, 3);
     assert_eq!(a.get("s", "j").unwrap(), Some(b"2".to_vec()));
-    // Purge works again too.
     assert_eq!(a.purge_namespace("s").unwrap().len(), 2);
 }
 
@@ -1446,7 +1393,6 @@ fn purge_namespace_tombstones_live_keys() {
     s.delete("p", "gone").unwrap();
     s.set_add("p", "m", b"x").unwrap();
     s.set("q", "a", b"other").unwrap();
-    // An ordered winner: a plain (empty-order) delete would lose to it.
     s.set_ordered("p", "o", &[9], Some(b"ordered")).unwrap();
     let ops = s.purge_namespace("p").unwrap();
     let keys: Vec<_> = ops
@@ -1464,7 +1410,6 @@ fn purge_namespace_tombstones_live_keys() {
     assert_eq!(s.get_entry("p", "o").unwrap().unwrap().order, vec![9]);
     assert!(s.list_keys("p", "", None, 100).unwrap().is_empty());
     assert_eq!(s.get("q", "a").unwrap(), Some(b"other".to_vec()));
-    // Sets are grow-only: members survive a purge.
     assert!(s.set_contains("p", "m", b"x").unwrap());
     assert!(s.purge_namespace("p").unwrap().is_empty());
 }
@@ -1477,7 +1422,6 @@ fn reapply(to: &Store<ManualClock>, items: Vec<SyncItem>) {
                 assert_eq!(to.apply(o, &AcceptAll).unwrap(), Outcome::Applied);
             }
             SyncItem::Covered { origin, upto } => {
-                // Exported by this node itself: the marker is its own bound.
                 to.apply_covered(origin, upto, upto, &AcceptAll).unwrap()
             }
         }
@@ -1503,7 +1447,6 @@ fn export_after_compaction_reapplies_without_gaps() {
         ]
     ));
 
-    // A fresh second store re-applying the export.
     let c = store(dir.path(), 3, &clock);
     reapply(&c, items.clone());
     assert_eq!(c.get("s", "k").unwrap(), Some(b"2".to_vec()));
@@ -1511,7 +1454,6 @@ fn export_after_compaction_reapplies_without_gaps() {
     assert_eq!(c.version_vector().unwrap().get(&node(1)), 3);
     assert_eq!(c.pending_len().unwrap(), 0);
 
-    // The same store after a reset.
     a.reset_to_empty().unwrap();
     reapply(&a, items);
     assert_eq!(a.get("s", "k").unwrap(), Some(b"2".to_vec()));
@@ -1525,10 +1467,10 @@ fn export_after_compaction_reapplies_without_gaps() {
 fn export_covers_holes_between_exported_ops() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
-    a.set("s", "k", b"1").unwrap(); // 1
-    a.set("s", "j", b"1").unwrap(); // 2
-    a.set("s", "k", b"2").unwrap(); // 3 supersedes 1
-    a.set("s", "j", b"2").unwrap(); // 4 supersedes 2
+    a.set("s", "k", b"1").unwrap();
+    a.set("s", "j", b"1").unwrap();
+    a.set("s", "k", b"2").unwrap();
+    a.set("s", "j", b"2").unwrap();
     clock.advance(SETTLE_MS);
     assert_eq!(a.compact().unwrap(), 2);
     let items = a.export_unsynced_local_ops().unwrap().items;
@@ -1562,17 +1504,14 @@ fn gc_keeps_keys_with_own_unsynced_ops() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
     let b = store(dir.path(), 2, &clock);
-    a.set("s", "own", b"v").unwrap(); // 1
-    a.delete("s", "own").unwrap(); // 2
-    // A's write of k (seq 3), then B's newer tombstone of k.
+    a.set("s", "own", b"v").unwrap();
+    a.delete("s", "own").unwrap();
     a.set("s", "k", b"late").unwrap();
     clock.advance(5);
     a.apply(b.delete("s", "k").unwrap(), &AcceptAll).unwrap();
     assert_eq!(a.get("s", "k").unwrap(), None);
     clock.advance(TOMBSTONE_TTL_MS + 1);
-    // Never synced: every own op may be unknown to the others.
     assert_eq!(a.gc().unwrap(), 0);
-    // The peer confirmed seqs 1..=2 only: `own` goes, `k` holds unsynced seq 3.
     a.mark_full_sync(2).unwrap();
     assert_eq!(a.gc().unwrap(), 1);
     assert!(a.get_entry("s", "own").unwrap().is_none());
@@ -1600,24 +1539,20 @@ fn late_arriving_old_tombstone_is_kept_for_ttl_after_arrival() {
     let (dir, clock) = setup();
     let a = store(dir.path(), 1, &clock);
     let b = store(dir.path(), 2, &clock);
-    // X is an offline device with its own clock.
     let x_clock = ManualClock::new(T0);
     let x = store(dir.path(), 3, &x_clock);
     let v = x.set("s", "k", b"v").unwrap();
     a.apply(v.clone(), &AcceptAll).unwrap();
     b.apply(v, &AcceptAll).unwrap();
-    // X deletes k, then stays offline for 100 days.
     x_clock.advance(1);
     let tomb = x.delete("s", "k").unwrap();
     clock.advance(100 * DAY_MS);
-    // A receives the tombstone (old by its HLC, new by arrival); B has not yet.
     assert_eq!(a.apply(tomb, &AcceptAll).unwrap(), Outcome::Applied);
     assert_eq!(
         a.gc().unwrap(),
         0,
         "a tombstone that just arrived is not GC'd"
     );
-    // B catches up from A and must learn the deletion.
     feed(
         &b,
         &a,
@@ -1625,7 +1560,6 @@ fn late_arriving_old_tombstone_is_kept_for_ttl_after_arrival() {
     );
     assert_eq!(b.get("s", "k").unwrap(), None);
     assert!(b.get_entry("s", "k").unwrap().is_some());
-    // 90 days after its arrival, it goes.
     clock.advance(TOMBSTONE_TTL_MS);
     assert_eq!(a.gc().unwrap(), 0);
     clock.advance(1);
@@ -1649,7 +1583,6 @@ fn ordered_tombstone_is_never_gcd() {
         a.get_entry("s", "k").unwrap().map(|e| e.order),
         Some(vec![5])
     );
-    // A later plain write loses to the ordered tombstone on every replica alike.
     let late = c.set("s", "k", b"late").unwrap();
     a.apply(late.clone(), &AcceptAll).unwrap();
     b.apply(late, &AcceptAll).unwrap();
@@ -1660,7 +1593,6 @@ fn ordered_tombstone_is_never_gcd() {
     );
 }
 
-// ---- Task 7: removal retraction ----
 
 use mesh_store::RemovalReport;
 
@@ -1695,9 +1627,7 @@ fn removal_retracts_and_restores_older_value() {
             local: false
         }
     );
-    // Retracted ops still count as covered.
     assert_eq!(b.vv_of(node(1)).unwrap(), 2);
-    // The restored winner survives compaction; the retracted op is compacted later.
     clock.advance(SETTLE_MS + 1);
     b.compact().unwrap();
     assert_eq!(b.get("s", "k").unwrap(), Some(b"1".to_vec()));
@@ -1730,14 +1660,14 @@ fn removal_before_or_after_ops_gives_same_result() {
     ];
     clock.advance(10);
     ops.extend([
-        x.set("s", "k", b"x1").unwrap(),         // seq 1: wins over y
-        x.set("s", "only-x", b"a").unwrap(),     // seq 2
-        x.set_add("s", "m", b"early").unwrap(),  // seq 3
-        x.set("s", "k", b"x2").unwrap(),         // seq 4: retracted
-        x.set("s", "late", b"z").unwrap(),       // seq 5: retracted
-        x.set_add("s", "m", b"late").unwrap(),   // seq 6: retracted
-        x.set_add("s", "m", b"shared").unwrap(), // seq 7: retracted, y keeps it
-        x.delete("s", "only-x").unwrap(),        // seq 8: retracted
+        x.set("s", "k", b"x1").unwrap(),
+        x.set("s", "only-x", b"a").unwrap(),
+        x.set_add("s", "m", b"early").unwrap(),
+        x.set("s", "k", b"x2").unwrap(),
+        x.set("s", "late", b"z").unwrap(),
+        x.set_add("s", "m", b"late").unwrap(),
+        x.set_add("s", "m", b"shared").unwrap(),
+        x.delete("s", "only-x").unwrap(),
     ]);
     for op in ops.clone() {
         b.apply(op, &AcceptAll).unwrap();
@@ -1785,7 +1715,6 @@ fn max_cutoff_wins_across_removals() {
     assert_eq!(b.get("s", "k").unwrap(), Some(b"1".to_vec()));
     assert!(!b.set_contains("s", "m", b"a").unwrap());
 
-    // Raise: seqs 2 and 3 are valid again and re-merged; seq 4 stays retracted.
     let mut rx = b.subscribe();
     let r = b.on_removal(node(1), 3).unwrap();
     assert_eq!(r.retracted_ops, 0);
@@ -1799,16 +1728,13 @@ fn max_cutoff_wins_across_removals() {
     assert!(got.contains(&ChangeKind::Key("k".into())));
     assert!(got.contains(&ChangeKind::Set("m".into())));
 
-    // Equal or lower: no change.
     assert_eq!(b.on_removal(node(1), 1).unwrap(), no_change());
     assert_eq!(b.on_removal(node(1), 3).unwrap(), no_change());
     assert_eq!(b.get("s", "k").unwrap(), Some(b"2".to_vec()));
 
-    // Raising past everything brings back the latest value.
     b.on_removal(node(1), 10).unwrap();
     assert_eq!(b.get("s", "k").unwrap(), Some(b"4".to_vec()));
 
-    // Re-merged losers are superseded again and compact; the winner stays.
     clock.advance(SETTLE_MS + 1);
     assert_eq!(b.compact().unwrap(), 2);
     assert_eq!(b.get("s", "k").unwrap(), Some(b"4".to_vec()));
@@ -1864,7 +1790,6 @@ fn removal_after_settle_cannot_restore_and_warns() {
     );
 }
 
-// ---- Batched apply ----
 
 /// Everything readable about the keys / sets used by `apply_batch_equals_sequential_apply`.
 fn batch_dump(s: &Store<ManualClock>) -> impl PartialEq + std::fmt::Debug {
@@ -1895,11 +1820,9 @@ fn apply_batch_equals_sequential_apply() {
     let b2 = b.set("s", "j", b"b2").unwrap();
     let b3 = b.set_add("s", "m", b"y").unwrap();
     let mut bad = b.set("s", "x", b"bad").unwrap();
-    bad.body.seq = 9; // signature no longer verifies
+    bad.body.seq = 9;
     let equiv = hand_op(2, 1, T0, "x", b"equivocating");
     let skewed = hand_op(3, 1, T0 + 10 * DAY_MS, "x", b"future");
-    // Gaps (a3 before a1), drains, duplicates, an equivocation, a bad signature, a
-    // skewed op and an unknown origin (node 4, judged by `members`).
     let c1 = hand_op(4, 1, T0, "x", b"c1");
     let batch = vec![
         a3.clone(),
@@ -1935,14 +1858,12 @@ fn apply_batch_equals_sequential_apply() {
     assert!(sequential.contains(&Outcome::Deferred(DeferReason::UnknownOrigin)));
     assert!(sequential.contains(&Outcome::Duplicate));
     assert_eq!(batch_dump(&bat_store), batch_dump(&seq_store));
-    // Same change events, in the same order.
     let drain = |rx: &mut tokio::sync::broadcast::Receiver<Change>| {
         std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>()
     };
     let events = drain(&mut seq_rx);
     assert!(!events.is_empty());
     assert_eq!(drain(&mut bat_rx), events);
-    // An empty batch and an all-duplicate batch are fine.
     assert!(bat_store.apply_batch(Vec::new(), &acc).unwrap().is_empty());
     assert_eq!(
         bat_store.apply_batch(vec![a1, b1], &acc).unwrap(),
@@ -1950,7 +1871,6 @@ fn apply_batch_equals_sequential_apply() {
     );
 }
 
-// ---- Bench (informational) ----
 
 #[test]
 #[ignore]
@@ -1978,7 +1898,6 @@ fn bench_apply_100k() {
         get.as_secs_f64() * 1e6 / 10_000.0
     );
 
-    // The same ops through `apply_batch`, 256 per batch (one transaction each).
     const BATCH: usize = 256;
     let s = store(dir.path(), 3, &clock);
     let ops: Vec<SignedOp> = (1..=N)
@@ -2053,7 +1972,6 @@ fn exempt_op_above_cutoff_waits_behind_gap() {
     let ops = exempt_ops(&x);
     r2.apply(ops[0].clone(), &AcceptAll).unwrap();
     r2.on_removal(node(1), 1).unwrap();
-    // The exempt record at seq 5 waits behind the gap (seqs 2..=4 missing).
     assert_eq!(
         r2.apply(ops[4].clone(), &AcceptAll).unwrap(),
         Outcome::Deferred(DeferReason::Gap)
@@ -2085,7 +2003,6 @@ fn mutual_removal_both_records_kept() {
             for op in ops {
                 r.apply(op.clone(), &AcceptAll).unwrap();
             }
-            // The record just merged removes the other side (and the issuer's own id).
             let issuer = ops[0].body.origin;
             let target = if issuer == node(1) { node(2) } else { node(1) };
             r.on_removal(target, 1).unwrap();

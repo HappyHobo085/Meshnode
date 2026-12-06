@@ -183,7 +183,6 @@ async fn declare_fresh_round_trip() {
     let e = ui.declare_fresh().await.unwrap_err();
     assert_eq!(e.code, UiErrorCode::WrongState);
     ui.init("desk".into()).await.unwrap();
-    // 81 days alone: stale; declaring it up to date clears that.
     clock.advance(81 * 86_400_000);
     let h = daemon.node_handle_for_test().unwrap();
     assert!(h.store().call(|s| s.is_stale()).await.unwrap());

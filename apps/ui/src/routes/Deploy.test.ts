@@ -56,7 +56,6 @@ it("deploy_static_shows_progress_and_done", async () => {
   open();
 
   await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
-  // The name is offered from the folder, in the daemon's alphabet.
   const name = await screen.findByLabelText("Service name");
   expect(name).toHaveValue("my-blog");
   await fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -107,7 +106,6 @@ it("deploy_picker_cancel_is_quiet", async () => {
 
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByLabelText("Service name")).toBeNull();
-  // Still on the first step, ready to choose again.
   expect(screen.getByRole("button", { name: /site folder/i })).toBeEnabled();
 });
 
@@ -127,7 +125,6 @@ it("deploy_error_names_file", async () => {
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("/big.bin");
   expect(alert).toHaveTextContent("Leave large files out of the site folder.");
-  // Inline, on the step that can retry it.
   expect(screen.getByRole("button", { name: "Deploy blog" })).toBeEnabled();
 });
 
@@ -186,7 +183,6 @@ it("deploy_name_follows_the_daemon_rules", async () => {
   open();
   await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
   const name = await screen.findByLabelText("Service name");
-  // An existing name is allowed: the deploy is its next version.
   expect(screen.getByText(/replaces blog v3/i)).toBeInTheDocument();
   await fireEvent.input(name, { target: { value: "My Blog!" } });
   await fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -222,11 +218,9 @@ it("deploy_reopened_while_sending_shows_it_and_cannot_start_another", async () =
 
   await view.rerender({ open: false, onclose: vi.fn() });
   await view.rerender({ open: true, onclose: vi.fn() });
-  // The running deploy, not a fresh first step that could start a second one.
   expect(await screen.findByRole("progressbar", { name: "Deploying blog" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /site folder/i })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Deploy / })).toBeNull();
-  // Nor can anything else start one meanwhile.
   expect(
     startDeploy({
       name: "blog",
@@ -239,7 +233,6 @@ it("deploy_reopened_while_sending_shows_it_and_cannot_start_another", async () =
   expect(api.desktop.deployStaticDir).toHaveBeenCalledTimes(1);
 
   done.finish(service({ name: "blog" }));
-  // The sheet is open, so it says so itself.
   expect(await screen.findByRole("heading", { name: "blog is deployed" })).toBeInTheDocument();
 });
 
@@ -268,7 +261,6 @@ it("deploy_fail_after_close_shows_in_the_reopened_sheet", async () => {
   expect(alert).toHaveTextContent("Couldn't deploy blog");
   expect(alert).toHaveTextContent("big.bin");
   expect(alert).toHaveTextContent("Leave large files out of the site folder.");
-  // Back on its placement step, ready to try again.
   expect(screen.getByRole("button", { name: "Deploy blog" })).toBeEnabled();
 });
 
@@ -285,7 +277,6 @@ it("redeploy_prefills_placement_and_skips_the_name_step", async () => {
   api.desktop.deployStaticDir.mockResolvedValue(service({ name: "blog", version: 3 }));
   open();
 
-  // The name is already known, so neither the step nor the field appears.
   expect(screen.getByRole("list", { name: "Steps" })).not.toHaveTextContent("Name");
   expect(screen.queryByRole("button", { name: /wasm/i })).toBeNull();
 
@@ -348,7 +339,6 @@ it("deploy_again_without_a_kind_offers_both_kinds", async () => {
   expect(screen.getByRole("button", { name: /site folder/i })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /wasm/i })).toBeInTheDocument();
 
-  // Both pickers are reachable; cancelling the folder leaves the fixed name untouched.
   await fireEvent.click(screen.getByRole("button", { name: /site folder/i }));
   await vi.waitFor(() => expect(api.desktop.pickFolder).toHaveBeenCalled());
   expect(screen.queryByLabelText("Service name")).toBeNull();
@@ -382,7 +372,6 @@ it("redeploy_keeps_its_name_and_hides_an_older_deploy_failure", async () => {
 
   await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
   expect(screen.queryByLabelText("Service name")).toBeNull();
-  // The failure belongs to "first", not to this redeploy's "blog".
   expect(screen.queryByText(/old failure/)).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   await fireEvent.click(screen.getByRole("button", { name: "Deploy blog" }));
@@ -417,7 +406,6 @@ it("a_later_plain_deploy_still_asks_for_a_name", async () => {
   const view = render(Deploy, { open: true, onclose: vi.fn() });
   expect(screen.queryByLabelText("Service name")).toBeNull();
 
-  // Picking consumes the redeploy intent; closing after that leaves nothing to re-arm.
   await fireEvent.click(await screen.findByRole("button", { name: /site folder/i }));
   expect(screen.queryByLabelText("Service name")).toBeNull();
   await view.rerender({ open: false, onclose: vi.fn() });
@@ -436,7 +424,6 @@ it("abandoned_redeploy_does_not_hijack_the_next_plain_deploy", async () => {
   const view = render(Deploy, { open: true, onclose: vi.fn() });
   expect(screen.queryByLabelText("Service name")).toBeNull();
 
-  // No pick, no displacing outcome: closing abandons the request.
   await view.rerender({ open: false, onclose: vi.fn() });
   await view.rerender({ open: true, onclose: vi.fn() });
   api.desktop.pickFolder.mockResolvedValue("C:/Sites/fresh");
@@ -513,7 +500,6 @@ it("redeploy_target_survives_a_route_change_from_the_open_link", async () => {
   finish(service({ name: "other" }));
   const link = await screen.findByRole("link", { name: "Open other" });
   await fireEvent.click(link);
-  // A bare link changes the route; the parent closes the sheet without calling close().
   await view.rerender({ open: false, onclose: vi.fn() });
 
   expect(get(redeployTarget)).toEqual(target);

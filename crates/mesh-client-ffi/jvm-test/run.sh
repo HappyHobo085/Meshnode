@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Runs the JVM test of the Kotlin bindings: builds the host library, then `gradlew test`
-# with JAVA_HOME's JDK (17+). Gradle resolves its dependencies into the user's Gradle cache.
-#
-# Usage: crates/mesh-client-ffi/jvm-test/run.sh [extra gradle args]
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

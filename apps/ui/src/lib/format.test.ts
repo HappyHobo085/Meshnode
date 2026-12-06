@@ -54,7 +54,6 @@ describe("gatewayOpenUrl", () => {
   it("leaves other addresses as they are", () => {
     expect(gatewayOpenUrl("http://127.0.0.1:7780")).toBe("http://127.0.0.1:7780");
     expect(gatewayOpenUrl("http://192.168.1.5:7780")).toBe("http://192.168.1.5:7780");
-    // Loopback over IPv6 is not 127.0.0.1: left for open_url to refuse (shown inline).
     expect(gatewayOpenUrl("http://[::1]:7780")).toBe("http://[::1]:7780");
   });
 });

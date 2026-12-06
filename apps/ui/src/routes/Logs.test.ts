@@ -67,8 +67,6 @@ it("logs_view_keeps_10000_and_renders_fast", async () => {
   }
   expect(n).toBe(12_000);
   expect(screen.getByText(/^10\D?000 lines$/)).toBeInTheDocument();
-  // Following the tail: the newest line is drawn, the dropped ones are gone, and only the
-  // rows in view exist in the DOM.
   expect(screen.getByText(/line 11999$/)).toBeInTheDocument();
   expect(screen.queryByText(/line 1999$/)).toBeNull();
   const rows = document.querySelectorAll(".log-row");
@@ -87,14 +85,12 @@ it("logs_view_stops_while_hidden_and_reconnects_keeping_lines", async () => {
   push(line("INFO", "before hiding"));
   flushSync();
   setVisibility("hidden");
-  // The follow (and its admin connection) ends while nobody can see it.
   expect(cancel).toHaveBeenCalledTimes(1);
   flushSync();
   expect(screen.getByText(/before hiding$/)).toBeInTheDocument();
   setVisibility("visible");
   await tick();
   await tick();
-  // Shown again: a new follow, the old lines kept until its replayed history arrives.
   expect(api.logsFollow).toHaveBeenCalledTimes(2);
   expect(screen.getByText(/before hiding$/)).toBeInTheDocument();
   expect(screen.getByText("Live")).toBeInTheDocument();
@@ -125,8 +121,6 @@ it("logs_view_stops_listening_for_visibility_on_unmount", async () => {
 });
 
 it("logs_view_busy_stream_error_says_too_many_live_views", async () => {
-  // logs_follow returns its id at once; the daemon's Busy refusal arrives as the stream's
-  // error event, not as a rejected invoke.
   await mount();
   end({ code: "busy", message: "Too many live views open", hint: null, reason: null });
   flushSync();
@@ -182,7 +176,6 @@ it("logs_level_filter", async () => {
   expect(screen.queryByText(/hello$/)).toBeNull();
   expect(screen.queryByText(/detail$/)).toBeNull();
   expect(screen.getByText(/careful$/)).toBeInTheDocument();
-  // A continuation line keeps the level of the line it continues.
   expect(screen.getByText(/continuation of the warning$/)).toBeInTheDocument();
   expect(screen.getByText(/broken$/)).toBeInTheDocument();
   await fireEvent.click(screen.getByRole("button", { name: "Warn" }));
@@ -245,7 +238,6 @@ it("logs_resume_that_fails_keeps_the_old_lines", async () => {
   await tick();
   expect(api.logsFollow).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
-  // The lines that explain the disconnect are still on screen.
   expect(screen.getByText(/why it broke$/)).toBeInTheDocument();
 });
 
@@ -258,7 +250,6 @@ it("logs_resume_replaces_the_old_lines_when_the_new_stream_speaks", async () => 
   await tick();
   await tick();
   expect(screen.getByText(/old line$/)).toBeInTheDocument();
-  // The new stream replays the history: it replaces the old lines rather than doubling them.
   push(line("INFO", "replayed history"));
   flushSync();
   expect(screen.queryByText(/old line$/)).toBeNull();
@@ -273,7 +264,6 @@ it("logs_resume_while_paused_follows_again", async () => {
   await fireEvent.click(screen.getByRole("button", { name: "Pause" }));
   end({ code: "daemonUnreachable", message: "gone", hint: null, reason: null });
   flushSync();
-  // The strip's Resume (the header button also reads Resume while paused).
   const strip = screen.getByRole("status");
   await fireEvent.click(within(strip).getByRole("button", { name: "Resume" }));
   await tick();

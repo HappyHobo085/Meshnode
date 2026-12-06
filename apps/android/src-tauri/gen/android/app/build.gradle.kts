@@ -14,11 +14,6 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// Release signing (sub-spec 8b §4). The keystore and its passwords stay outside the repo, named by
-// a local properties file: $MESHNODE_KEYSTORE_PROPERTIES (an absolute path) if set, else
-// apps/android/keystore.properties (gitignored); keys as in apps/android/keystore.properties.example.
-// Without it a release build fails, unless -PmeshnodeUnsignedRelease=true asks for an unsigned APK
-// (CI, which has no key). The checks fail the release tasks only, so debug builds need no key.
 val keystorePropertiesFile: File = providers.environmentVariable("MESHNODE_KEYSTORE_PROPERTIES")
     .map { file(it) }
     .getOrElse(rootProject.file("../../../keystore.properties"))
@@ -31,14 +26,12 @@ val keystoreProperties: Properties? =
     } else {
         null
     }
-// storeFile: absolute, `~/…`, or relative to the properties file's directory.
 fun keystoreFile(path: String): File = when {
     path.startsWith("~/") -> File(System.getProperty("user.home"), path.removePrefix("~/"))
     File(path).isAbsolute -> File(path)
     else -> File(keystorePropertiesFile.parentFile, path)
 }
 
-// What makes a release build fail; reported by the task below, never at configuration time.
 val releaseProblems = buildList {
     if (!unsignedRelease) {
         if (keystoreProperties == null) {
@@ -53,8 +46,6 @@ val releaseProblems = buildList {
             }
         }
     }
-    // The release must carry the product version (written by the Tauri CLI from tauri.conf.json),
-    // never the defaults below.
     for (key in listOf("tauri.android.versionCode", "tauri.android.versionName")) {
         if (tauriProperties.getProperty(key).isNullOrBlank()) {
             add(
@@ -66,10 +57,7 @@ val releaseProblems = buildList {
 }
 
 android {
-    // 36, not 35: the tauri-android library (tauri 2.11+) is compiled against 36 and its AAR
-    // metadata requires apps to compile against 36 or later. targetSdk stays 35.
     compileSdk = 36
-    // AGP 9.3 ignores build tools below its minimum (36.0.0), so pin what it uses.
     buildToolsVersion = "36.0.0"
     ndkVersion = "27.2.12479018"
     namespace = "net.meshnode.app"
@@ -105,8 +93,6 @@ android {
             }
         }
         getByName("release") {
-            // Absent (unsigned APK) only with -PmeshnodeUnsignedRelease=true; otherwise the
-            // release check below fails the build first.
             signingConfigs.findByName("release")?.let { signingConfig = it }
             optimization {
                enable = true
@@ -138,7 +124,6 @@ rust {
     rootDirRel = "../../../"
 }
 
-// Runs before every release variant (pre<Variant>ReleaseBuild) and fails it on releaseProblems.
 val checkRelease = tasks.register("checkMeshnodeRelease") {
     description = "Fails a release build without a signing key (or opt-out) or a product version"
     val problems = releaseProblems

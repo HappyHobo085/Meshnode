@@ -122,9 +122,6 @@ where
         let (tx, mut rx) = mpsc::channel::<T>(64);
         let work = run(tx);
         let items = channel.clone();
-        // Owns `rx`: when a send fails (the page is gone) this returns and drops the
-        // receiver, so `work` sees its sender closed and ends, freeing its stream slot and
-        // admin connection.
         let forward = async move {
             while let Some(value) = rx.recv().await {
                 if items.send(StreamEvent::Item { value }).is_err() {
@@ -181,7 +178,6 @@ mod tests {
     fn commands_lists_every_shared_wrapper() {
         let mut wrappers = wrapper_names();
         assert!(wrappers.contains(&"deploy_static_dir".to_string()));
-        // Registered by the desktop app only.
         wrappers.retain(|n| n != "deploy_static_dir");
         wrappers.sort();
         let mut listed: Vec<String> = COMMANDS.iter().map(|s| s.to_string()).collect();
@@ -201,11 +197,10 @@ mod tests {
         assert_eq!(reg.len(), 2);
         reg.cancel(a);
         assert!(ra.await.is_ok(), "a is told to stop");
-        reg.cancel(a); // twice is fine
-        reg.cancel(999); // unknown is fine
+        reg.cancel(a);
+        reg.cancel(999);
         reg.finished(b);
         assert!(reg.is_empty());
-        // Forgotten without a cancel: the receiver sees its sender dropped.
         assert!(rb.await.is_err());
         let (_c, rc) = reg.register();
         reg.cancel_all();
@@ -282,7 +277,6 @@ mod tests {
         }
         assert!(reg.is_empty(), "every ended stream is forgotten");
 
-        // A 5th view gets lines, not Busy.
         let (seen_tx, mut seen_rx) = mpsc::unbounded_channel::<String>();
         let live = Channel::new(move |body| {
             if let tauri::ipc::InvokeResponseBody::Json(json) = body {

@@ -167,10 +167,7 @@ impl JoinInner {
             .store
             .call_raw(move |s| s.set_contains(MESH_NS, CONSUMED, &hash))
             .await?;
-        // A retry after a lost reply: the same node redeeming the same ticket again.
         let retry = entry.redeemed_by == Some(joiner);
-        // A crash between the store writes and `set_redeemed` leaves the token consumed and
-        // the joiner a member, but unmarked; the same joiner's retry completes it.
         let member = member_bytes(&joiner, entry.role).to_vec();
         let m = member.clone();
         let half_done = consumed
@@ -187,8 +184,6 @@ impl JoinInner {
         }
 
         if !retry {
-            // Store writes first, then the redemption mark, then (in `serve`) the reply.
-            // All three writes are idempotent, so completing a half-done join re-applies them.
             self.store.set_add(MESH_NS, MEMBERS, member).await?;
             self.store.set_add(MESH_NS, CONSUMED, hash.to_vec()).await?;
             self.store
@@ -258,7 +253,6 @@ impl JoinInner {
         }
         write_frame(&mut send, &resp).await?;
         send.finish().map_err(iroh_err)?;
-        // The joiner closes once it has the reply; closing first could discard it.
         let _ = timeout(EXCHANGE_TIMEOUT, conn.closed()).await;
         Ok(())
     }
@@ -339,23 +333,17 @@ pub(crate) async fn join(cfg: NodeConfig, ticket: InviteTicket) -> Result<Node, 
     if genesis.mesh_id() != ticket.mesh {
         return Err(NodeError::JoinRefused(RefuseReason::WrongMesh));
     }
-    // The ticket's own address is a fallback for the inviter if the reply lacks it.
     if !peers.iter().any(|(id, _)| *id == inviter_id) {
         peers.push((inviter_id, ticket.inviter.clone()));
     }
     let dir = cfg.data_dir.clone();
-    // Before `mesh.json`: the store opens with this role's scope (sub-spec 8a §3), so a
-    // client never starts as Full before its `members` record arrives.
     write_own_role(&dir, ticket.role)?;
     write_genesis(&dir, &genesis)?;
     let ids: Vec<NodeId> = peers.iter().map(|(id, _)| *id).collect();
     let node = match start(cfg, key, genesis, peers).await {
         Ok(node) => node,
         Err(e) => {
-            // Leave the directory reusable with the same ticket (the join is idempotent).
             match remove_genesis(&dir) {
-                // `role.json` goes only with `mesh.json`: a `mesh.json` left behind
-                // without it would open a client joiner as Full.
                 Ok(()) => {
                     if let Err(e) = remove_own_role(&dir) {
                         warn!(error = %e, "could not remove role.json after a failed start");
@@ -366,7 +354,6 @@ pub(crate) async fn join(cfg: NodeConfig, ticket: InviteTicket) -> Result<Node, 
             return Err(e);
         }
     };
-    // The empty store's snapshot knows only the founder: dial the listed peers too.
     node.add_join_peers(&ids);
     node.spawn_publish_own();
     Ok(node)

@@ -1,5 +1,3 @@
-// The shared command names (`COMMANDS`), read from mesh-ui-tauri's source so the build
-// script needs no Tauri dependency of its own.
 include!("../../../crates/mesh-ui-tauri/src/commands_list.rs");
 
 /// This app's own commands, besides the shared ones.
@@ -18,8 +16,6 @@ const DESKTOP_COMMANDS: &[&str] = &[
 
 fn main() {
     println!("cargo:rerun-if-changed=../../../crates/mesh-ui-tauri/src/commands_list.rs");
-    // Every command gets `allow-*` / `deny-*` permissions; capabilities/default.json
-    // grants exactly these.
     let commands: Vec<&'static str> = COMMANDS.iter().chain(DESKTOP_COMMANDS).copied().collect();
     let commands: &'static [&'static str] = Box::leak(commands.into_boxed_slice());
     tauri_build::try_build(

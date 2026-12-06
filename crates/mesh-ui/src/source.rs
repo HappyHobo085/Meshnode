@@ -40,7 +40,6 @@ impl DirSource {
             if is_os_file(name) {
                 continue;
             }
-            // `file_type` does not follow symlinks.
             let ft = entry.file_type().map_err(|e| io_err(&entry.path(), e))?;
             if ft.is_symlink() {
                 continue;
@@ -131,7 +130,6 @@ pub fn read_sized(
         }
         out.extend_from_slice(&got);
     }
-    // One byte past the listed size must not exist.
     if !read_at(size, 1)?.is_empty() {
         return Err(changed());
     }

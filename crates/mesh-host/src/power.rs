@@ -242,7 +242,6 @@ impl Power {
             sink.acquire(tag, max);
             st.standing = Some(tag);
         }
-        // Work in progress that the standing lock covered needs its own lock now.
         if st.standing.is_none() {
             if st.in_flight > 0 {
                 self.take_request(st);
@@ -337,13 +336,11 @@ impl Power {
                     return;
                 }
                 if st.in_flight == 1 {
-                    // A release pending from an earlier request no longer applies.
                     st.linger_gen += 1;
                     if let Some(t) = st.linger.take() {
                         t.abort();
                     }
                 }
-                // Every request refreshes the timeout: overlapping traffic may outlast it.
                 self.take_request(&mut st);
             }
             Activity::End => {
@@ -468,7 +465,6 @@ mod tests {
             }
         }
         assert_eq!(rows, 3 * 2 * 2 * 5);
-        // A huge request timeout saturates rather than overflowing.
         let s = PowerState {
             policy: PowerPolicy::Balanced,
             charging: false,
@@ -544,14 +540,12 @@ mod tests {
         let (p, rec) = power(balanced());
         p.activity(Activity::Start);
         p.activity(Activity::Start);
-        // Each request refreshes the lock's timeout.
         assert_eq!(rec.take(), ["+request:330000", "+request:330000"]);
         p.activity(Activity::End);
         p.activity(Activity::End);
         tokio::time::sleep(Duration::from_secs(20)).await;
         settle().await;
         assert!(rec.take().is_empty(), "released before the linger");
-        // A new request within the linger cancels the pending release.
         p.activity(Activity::Start);
         assert_eq!(rec.take(), ["+request:330000"]);
         p.activity(Activity::End);
@@ -572,7 +566,7 @@ mod tests {
             charging: true,
             ..balanced()
         });
-        p.alarm(0); // charging: covered by the standing lock
+        p.alarm(0);
         assert_eq!(
             rec.take(),
             ["+request:330000", "+charging:18446744073709551615"]
@@ -651,7 +645,6 @@ mod tests {
         assert_eq!(rec.take(), ["+catchup:60000", "+catchup:60000"]);
         drop(second);
         assert_eq!(rec.take(), ["-catchup"]);
-        // Charging covers a wake; unplugging mid-wake takes "catchup".
         p.set_state(PowerState {
             charging: true,
             ..balanced()
@@ -685,7 +678,7 @@ mod tests {
             screen_on: false,
             ..balanced()
         });
-        p.activity(Activity::Start); // "always" covers it
+        p.activity(Activity::Start);
         p.activity(Activity::End);
         drop(p.catch_up_lock());
         p.set_state(PowerState {

@@ -1,14 +1,7 @@
 #!/bin/sh
-# meshnode postinst (deb postinst, rpm %post); spec §3.2. One script serves both formats:
-#   rpm: $1 = 1 install, 2+ upgrade
-#   deb: $1 = configure [old-version] | abort-upgrade | abort-remove | abort-deconfigure ...
-# First install: enable and start meshnode.service. Upgrade: restart it if it is enabled,
-# also when it is stopped or failed (a start refused with exit 4 must come back on the
-# matching version); the unit stays as enabled or disabled as it was.
 set -e
 
 UNIT=meshnode.service
-# Written by preinst when dpkg installs rather than upgrades (see preinst.sh).
 INSTALL_FLAG=/run/meshnode-package-install
 
 case "$1" in
@@ -21,7 +14,6 @@ case "$1" in
       action=upgrade
     fi
     ;;
-  # prerm `remove` stopped and disabled the unit; a failed removal puts it back.
   abort-remove | abort-deconfigure) action=install ;;
   abort-upgrade) action=upgrade ;;
   *) action=other ;;
@@ -40,7 +32,6 @@ if [ -d /run/systemd/system ]; then
     systemctl restart "$UNIT" || true
   fi
 elif [ "$action" = install ]; then
-  # systemd is not running (a container or chroot): enable for the next boot only.
   systemctl enable "$UNIT" || true
 fi
 

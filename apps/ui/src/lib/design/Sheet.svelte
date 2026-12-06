@@ -39,7 +39,6 @@
       return;
     }
     if (e.key !== "Tab" || !panel) return;
-    // Keep focus inside the sheet.
     const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)];
     const firstItem = items[0];
     const lastItem = items[items.length - 1];
@@ -129,7 +128,6 @@
     overflow-wrap: anywhere;
   }
   .close {
-    /* A long title wraps instead of squeezing the button below its target size. */
     flex-shrink: 0;
     display: grid;
     place-items: center;
@@ -166,7 +164,6 @@
     background: var(--surface);
   }
 
-  /* Phones: a bottom sheet, edge to edge, above the home indicator. */
   @media (max-width: 639px) {
     .layer {
       place-items: end stretch;

@@ -40,7 +40,6 @@
   const here = $derived(svc ? localState(svc) : null);
   const candidates = $derived(hostMembers($members));
 
-  // Drafts: `null` means "as deployed", so a poll that changes the service shows through.
   let placement = $state<PlacementDto | null>(null);
   let outbound = $state<string[] | null>(null);
   let memory = $state<string | null>(null);
@@ -55,7 +54,6 @@
   });
   let confirm = $state<"undeploy" | "purge" | null>(null);
 
-  // A different service, or reopening, starts from what is deployed.
   $effect(() => {
     void name;
     if (!open) return;
@@ -486,7 +484,6 @@
     color: var(--ink-2);
   }
 
-  /* The destructive actions, set apart at the end. */
   .danger {
     display: grid;
     gap: var(--s-3);

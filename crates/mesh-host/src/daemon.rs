@@ -282,27 +282,22 @@ impl Daemon {
         opts: StartOptions,
     ) -> Result<Daemon, DaemonError> {
         cfg.validate()?;
-        // The directory exists before its endpoint is named (Windows names the pipe after
-        // the resolved path).
         std::fs::create_dir_all(&data_dir).map_err(|e| dir_error(&data_dir, e))?;
         let data_lock = DataLock::acquire(&data_dir).map_err(|e| match e {
             LockError::Held(_) => DaemonError::AlreadyRunning(data_dir.clone()),
             LockError::Io { path, source } => DaemonError::DataDir { path, source },
         })?;
         let endpoint = endpoint_for(&data_dir);
-        // Before touching any file: another daemon may be using them.
         if served(&endpoint).await {
             return Err(DaemonError::AlreadyRunning(data_dir));
         }
         prepare_dirs(&data_dir).map_err(|e| dir_error(&data_dir, e))?;
-        // Spec §6.3 step 1: `meshd.toml` is created with the defaults when it is missing.
         if !data_dir.join(CONFIG_FILE).exists() {
             cfg.save(&data_dir)?;
         }
         let access = access_for(&cfg);
         let initialised = read_genesis(&data_dir)?.is_some();
         let rt = tokio::runtime::Handle::current();
-        // The platform reports the real state through `set_power`.
         let power_state = PowerState {
             policy: cfg.android.power,
             charging: false,
@@ -382,7 +377,6 @@ impl Daemon {
         {
             warn!("the admin server did not stop in time");
         }
-        // Any Init or Join in progress was a request, cancelled with the admin server.
         let left = deadline.saturating_duration_since(Instant::now());
         let _t = match timeout(left, inner.transition.lock()).await {
             Ok(t) => Some(t),
@@ -479,7 +473,6 @@ impl Daemon {
             node_id: s.node_id.map(|id| hex::encode(id.0)),
             mesh_name: s.mesh_id.map(|id| hex::encode(id.0)),
             services_hosted: hosted,
-            // This node counts itself online.
             peers_online: s.members_online.saturating_sub(1),
             gateway_ports: main
                 .into_iter()
@@ -562,7 +555,6 @@ fn access_for(cfg: &HostConfig) -> Access {
     #[cfg(target_os = "macos")]
     {
         let _ = cfg;
-        // SAFETY: geteuid has no preconditions.
         if unsafe { libc::geteuid() } == 0 {
             Access::UnixGroup {
                 group: "admin".into(),
@@ -589,7 +581,6 @@ fn current_user_name() -> Option<String> {
     let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
     let mut buf = vec![0 as libc::c_char; 4096];
     let mut result: *mut libc::passwd = std::ptr::null_mut();
-    // SAFETY: every pointer is valid for the call; `buf` outlives the use of `pwd`.
     let rc = unsafe {
         libc::getpwuid_r(
             libc::geteuid(),
@@ -602,7 +593,6 @@ fn current_user_name() -> Option<String> {
     if rc != 0 || result.is_null() || pwd.pw_name.is_null() {
         return None;
     }
-    // SAFETY: getpwuid_r succeeded, so pw_name is a NUL-terminated string inside `buf`.
     let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
     Some(name.to_string_lossy().into_owned())
 }
@@ -631,7 +621,6 @@ impl Inner {
         nc.catch_up_on_incoming_after = self.catch_up_after(&power_state);
         nc.product_version = self.opts.host.product_version.clone();
         if self.power.has_sink() {
-            // The incoming-traffic catch-up holds the "catchup" wake lock, like a wake.
             let power = self.power.clone();
             nc.on_catch_up = Some(Arc::new(move || Box::new(power.catch_up_lock())));
         }
@@ -669,7 +658,6 @@ impl Inner {
             };
         let addrs = gateway.as_ref().map(Gateway::local_addrs);
         let handle = node.handle();
-        // `run` first: `state()` (from `handle`) never says Running while `run` is empty.
         let mut run = self.run.write().await;
         let running = Running {
             node,
@@ -677,8 +665,6 @@ impl Inner {
             gateway,
             slot,
         };
-        // Under the write lock: the state may have changed since it was read above, and a
-        // `set_power` from now on finds this node (or waits for it).
         self.apply_power(&running);
         *run = Some(running);
         *lock(&self.gateway_addrs) = addrs.unwrap_or_default();
@@ -727,10 +713,7 @@ impl Inner {
         {
             warn!("the gateway did not stop in time");
         }
-        // Peers' new httpfwd requests are refused from here on, so only those already in
-        // flight can still hold the services.
         slot.detach();
-        // The gateway dropped the forwarder; the httpfwd slot holds only a weak reference.
         let released = match release(services, Instant::now() + SERVICES_RELEASE).await {
             Some(s) => {
                 if timeout(SERVICES_STOP, s.shutdown()).await.is_err() {
@@ -806,8 +789,6 @@ impl Inner {
                 Err(e) => warn!("cannot save the power policy: {e}"),
             }
         });
-        // An earlier save is not aborted (it may be mid-write): this one queues behind it
-        // on the cfg lock, so waiting for the last one waits for all.
         *lock(&self.policy_save) = Some(task);
     }
 
@@ -898,7 +879,6 @@ mod tests {
             }
             assert!(marker.exists(), "the data directory was wiped");
         }
-        // Free again: the reset goes through.
         let soon = Instant::now() + Duration::from_secs(5);
         assert_eq!(daemon.reset_identity_by(soon).await, AdminResponse::Ok);
         assert!(!marker.exists());

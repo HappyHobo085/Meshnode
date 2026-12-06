@@ -9,7 +9,6 @@ import org.junit.Test
 class RestartPolicyTest {
   /** The expected decision, written out per row rather than re-deriving the formula. */
   private val table: List<Triple<Trigger, Pair<Boolean, Boolean>, Boolean>> = listOf(
-    // trigger, (userStopped, running), start
     Triple(Trigger.BOOT, false to false, true),
     Triple(Trigger.BOOT, false to true, false),
     Triple(Trigger.BOOT, true to false, false),
@@ -84,7 +83,6 @@ class RestartPolicyTest {
     }
     assertTrue(RestartPolicy.shouldStart(Trigger.APP_OPEN, false, true, false))
     assertTrue(RestartPolicy.shouldStart(Trigger.USER_START, false, true, false))
-    // A user stop still wins over opening the app; running never starts again.
     assertFalse(RestartPolicy.shouldStart(Trigger.APP_OPEN, true, true, false))
     assertFalse(RestartPolicy.shouldStart(Trigger.APP_OPEN, false, true, true))
     assertTrue(RestartPolicy.clearsRefusedIncompatible(Trigger.USER_START))

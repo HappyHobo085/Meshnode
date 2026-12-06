@@ -123,10 +123,8 @@ async fn host_routing_to_local_service() {
     let a = main_addr(&g);
     let r = request(a, "GET", "counter.mesh.localhost", "/").await;
     assert_eq!((r.status, r.body.as_str()), (200, "1"));
-    // Case and port are ignored.
     let r = request(a, "GET", "COUNTER.Mesh.Localhost:7777", "/").await;
     assert_eq!((r.status, r.body.as_str()), (200, "2"));
-    // A service that is not deployed is the forwarder's 404.
     let r = request(a, "GET", "nope.mesh.localhost", "/").await;
     assert_eq!((r.status, r.body.as_str()), (404, "Service not deployed"));
     finish(g, mesh).await;
@@ -141,7 +139,6 @@ async fn unknown_host_404() {
         let r = request(a, "GET", host, "/").await;
         assert_eq!((r.status, r.body.as_str()), (404, "Unknown host"), "{host}");
     }
-    // No Host header at all.
     let r = raw(a, "GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
     assert_eq!(r.status, 400);
     finish(g, mesh).await;
@@ -172,9 +169,6 @@ async fn invalid_service_host_404() {
 #[tokio::test]
 async fn status_page_and_json() {
     let mesh = with_counter("<script>alert(1)</script>").await;
-    // The founder's own name reaches the membership snapshot the page reads after
-    // create_mesh returns (the reactor applies the store write), so a slow runner can
-    // render the page before it (seen on Windows CI).
     let node = &mesh.m[0].node;
     let me = mesh.id(0);
     wait_for("founder's own record listed", || async move {
@@ -206,7 +200,6 @@ async fn status_page_and_json() {
     assert_eq!(v["members"][0]["name"], "<script>alert(1)</script>");
     assert_eq!(v["services"][0]["name"], COUNTER);
     assert_eq!(v["node"]["status"], "Running");
-    // Other paths 404; writes are refused and change nothing.
     assert_eq!(
         request(a, "GET", "mesh.localhost", "/other").await.status,
         404
@@ -216,7 +209,6 @@ async fn status_page_and_json() {
         assert_eq!(r.status, 405, "{m}");
     }
     assert_eq!(request(a, "HEAD", "mesh.localhost", "/").await.status, 200);
-    // The counter was not touched by any of this.
     let r = request(a, "GET", "counter.mesh.localhost", "/").await;
     assert_eq!(r.body, "1");
     finish(g, mesh).await;
@@ -250,7 +242,6 @@ async fn mapped_port_rejects_foreign_host_421() {
         let r = request(m, "GET", host, "/").await;
         assert_eq!(r.status, 421, "{host}");
     }
-    // The service was never reached.
     assert_eq!(request(m, "GET", "127.0.0.1", "/").await.body, "1");
     finish(g, mesh).await;
 }
@@ -261,7 +252,6 @@ async fn oversized_body_413() {
     let g = start(&mesh, cfg(&[])).await;
     let a = main_addr(&g);
     let over = 64 * 1024 * 1024 + 1;
-    // Declared too large: refused without reading the body.
     let r = raw(
         a,
         &format!(
@@ -270,7 +260,6 @@ async fn oversized_body_413() {
     )
     .await;
     assert_eq!(r.status, 413);
-    // Chunked, no declared length: cut off while reading.
     let mut s = TcpStream::connect(a).await.unwrap();
     s.write_all(
         b"POST / HTTP/1.1\r\nHost: counter.mesh.localhost\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
@@ -287,16 +276,11 @@ async fn oversized_body_413() {
             wr.write_all(b"\r\n").await?;
         }
         wr.write_all(b"0\r\n\r\n").await?;
-        // Once the client has seen the server's close, the server must still be reading
-        // (lingering), not gone: a closed socket answers these writes with a reset.
         let _ = closed_rx.await;
         wr.write_all(b"late").await?;
         tokio::time::sleep(Duration::from_millis(100)).await;
         wr.write_all(b"late").await
     });
-    // Read to the end: the server must close cleanly (FIN), not reset. A reset sent while
-    // the client was still writing can discard the 413 before the client reads it
-    // (Windows does).
     let mut buf = Vec::new();
     let end = timeout(T, async {
         let mut tmp = [0u8; 1024];
@@ -322,7 +306,6 @@ async fn oversized_body_413() {
         written.is_ok(),
         "connection reset while the client was still sending: {written:?}"
     );
-    // The server is still fine.
     let r = request(a, "GET", "counter.mesh.localhost", "/").await;
     assert_eq!(r.status, 200);
     finish(g, mesh).await;
@@ -384,14 +367,12 @@ async fn shutdown_releases_services() {
     let mesh = with_counter("n0").await;
     let before = Arc::strong_count(&mesh.m[0].svcs);
     let g = start(&mesh, cfg(&[(0, COUNTER)])).await;
-    // An idle keep-alive connection must not hold shutdown up.
     let _idle = TcpStream::connect(main_addr(&g)).await.unwrap();
     timeout(T, g.shutdown()).await.expect("gateway shutdown");
     assert_eq!(Arc::strong_count(&mesh.m[0].svcs), before);
     mesh.shutdown().await;
 }
 
-// ---- fix round 1 ----
 
 async fn start_short(mesh: &Mesh, header_read: Duration, body_read: Duration) -> Gateway {
     Gateway::start_with_timeouts(
@@ -468,7 +449,6 @@ async fn header_timeout_applies_to_later_requests() {
         .await
         .unwrap();
     assert_eq!(read_one(&mut s).await.status, 200);
-    // The second request drips its headers past the limit.
     s.write_all(b"GET / HTTP/1.1\r\nHost: mesh.loc")
         .await
         .unwrap();
@@ -478,7 +458,6 @@ async fn header_timeout_applies_to_later_requests() {
         .await
         .expect("the server must close the connection");
     assert!(start.elapsed() < Duration::from_secs(8));
-    // An idle connection is closed too.
     let mut idle = TcpStream::connect(main_addr(&g)).await.unwrap();
     let mut buf = Vec::new();
     timeout(Duration::from_secs(10), idle.read_to_end(&mut buf))
@@ -511,28 +490,24 @@ async fn host_header_edge_cases() {
     let mesh = with_counter("n0").await;
     let g = start(&mesh, cfg(&[(0, COUNTER)])).await;
     let (a, m) = (main_addr(&g), mapped_addr(&g));
-    // Absolute-form target whose authority differs from Host.
     let r = raw(
         a,
         "GET http://other.example/ HTTP/1.1\r\nHost: counter.mesh.localhost\r\nConnection: close\r\n\r\n",
     )
     .await;
     assert_eq!(r.status, 400);
-    // ... and one that agrees (case and port aside) is routed.
     let r = raw(
         a,
         "GET http://MESH.localhost:80/ HTTP/1.1\r\nHost: mesh.localhost\r\nConnection: close\r\n\r\n",
     )
     .await;
     assert_eq!(r.status, 200);
-    // Duplicate Host headers.
     let r = raw(
         a,
         "GET / HTTP/1.1\r\nHost: mesh.localhost\r\nHost: counter.mesh.localhost\r\nConnection: close\r\n\r\n",
     )
     .await;
     assert_eq!(r.status, 400);
-    // Trailing dot: unknown on the main port, misdirected on a mapped one.
     assert_eq!(request(a, "GET", "localhost.", "/").await.status, 404);
     assert_eq!(
         request(a, "GET", "counter.mesh.localhost.", "/")
@@ -541,7 +516,6 @@ async fn host_header_edge_cases() {
         404
     );
     assert_eq!(request(m, "GET", "localhost.", "/").await.status, 421);
-    // Malformed bracketed host.
     assert_eq!(request(m, "GET", "[::1]x", "/").await.status, 421);
     assert_eq!(request(a, "GET", "[::1]x", "/").await.status, 404);
     finish(g, mesh).await;

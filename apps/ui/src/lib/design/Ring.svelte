@@ -15,7 +15,6 @@
   const r = $derived((size - stroke) / 2);
   const circumference = $derived(2 * Math.PI * r);
   const clamped = $derived(Math.min(1, Math.max(0, fraction)));
-  // SVG presentation attributes (not inline style), so the strict CSP is satisfied.
   const offset = $derived(circumference * (1 - clamped));
 </script>
 

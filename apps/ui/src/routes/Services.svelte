@@ -21,7 +21,6 @@
   /** Hosts drawn as tiles before the rest fold into "+n". */
   const SHOWN = 4;
 
-  // Keep the last name while the sheet animates out.
   let sheetName = $state("");
   $effect(() => {
     if (detail !== null) sheetName = detail;
@@ -58,7 +57,6 @@
     </Button>
   </header>
 
-  <!-- The deploy outlives its sheet: how it is going, or how it failed, stays in view here. -->
   {#if $deployState?.status === "sending" && !deploying}
     <div class="deploy-note" role="status">
       <span class="note-spinner" aria-hidden="true"></span>
@@ -260,7 +258,6 @@
     color: var(--ink-2);
   }
 
-  /* One list, hairline-separated rows: services read as a ledger, not a wall of cards. */
   .list {
     margin: 0;
     padding: 0;
@@ -332,7 +329,6 @@
     font-size: var(--fs-xs);
   }
 
-  /* Who runs it: the hosts' own tiles, overlapping like a hand of cards. */
   .hosts {
     display: flex;
     align-items: center;
@@ -344,7 +340,6 @@
     flex: none;
     padding-left: 4px;
   }
-  /* Opaque tiles (the soft hue laid over the surface) so overlaps stay clean. */
   .stack > :global(*) {
     margin-left: -4px;
   }
@@ -435,7 +430,6 @@
     color: var(--ink-3);
   }
 
-  /* Narrow windows: the state moves under the name, the hosts below. */
   @media (max-width: 899px) {
     .row {
       grid-template-columns: 40px minmax(0, 1fr) auto 18px;

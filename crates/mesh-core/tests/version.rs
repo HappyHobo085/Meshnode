@@ -148,7 +148,6 @@ async fn version_probe_refuses_non_member() {
     .await
     .expect("connect timed out")
     .expect("connect failed");
-    // The gate closes before any stream is served.
     let reason = timeout(Duration::from_secs(10), conn.closed())
         .await
         .expect("no close");

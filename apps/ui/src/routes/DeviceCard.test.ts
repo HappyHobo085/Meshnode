@@ -51,7 +51,6 @@ it("remove_device_requires_the_typed_name_and_says_it_cannot_rejoin", async () =
   await tick();
   expect(api.remove).toHaveBeenCalledWith("bb22");
   for (let i = 0; i < 4; i++) await tick();
-  // refreshNow() polled the daemon again.
   expect(api.status).toHaveBeenCalled();
   expect(get(toasts).map((t) => t.message)).toContain("Removed Pixel");
 });

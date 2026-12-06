@@ -8,9 +8,7 @@ it("level_is_parsed_from_the_lines_level_token", () => {
   expect(levelOf("2026-11-11T10:00:00Z DEBUG x: y")).toBe("debug");
   expect(levelOf("2026-11-11T10:00:00Z TRACE x: y")).toBe("trace");
   expect(levelOf("level=warn msg=hello")).toBe("warn");
-  // A message that merely mentions a level later on is not that level.
   expect(levelOf("2026-11-11T10:00:00Z  INFO x: the ERROR count is 0")).toBe("info");
-  // Continuation lines (a backtrace) have no level of their own.
   expect(levelOf("   at mesh_host::run (src/run.rs:10)")).toBeNull();
 });
 

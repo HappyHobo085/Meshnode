@@ -91,7 +91,6 @@ impl Reactor {
                     Err(RecvError::Closed) => return,
                 },
             }
-            // Coalesce a burst into one wake-up and at most one rescan.
             loop {
                 match self.rx.try_recv() {
                     Ok(ch) => rescan |= is_mesh(&ch) && !self.lost(),
@@ -130,14 +129,12 @@ impl Reactor {
         if lagged {
             self.applied.clear();
         }
-        // 1. Rebuild the snapshot.
         let g = c.genesis.clone();
         let snap = c
             .store
             .call_raw(move |s| MembershipSnapshot::load(s, &g))
             .await?;
 
-        // 2. Apply raised cutoffs.
         for (id, removal) in snap.removals() {
             if self.applied.get(id).is_some_and(|&c| c >= removal.cutoff) {
                 continue;
@@ -161,36 +158,26 @@ impl Reactor {
             }
         }
 
-        // 3. Ops held back for an unknown origin may now be acceptable.
         let acc = c.acc.clone();
         c.store.call_raw(move |s| s.retry_pending(&*acc)).await?;
 
         let snap = Arc::new(snap);
-        // A removal record of this node is positive evidence even in a half-refilled
-        // store: then the full rescan below applies it (and stops the node).
         if c.rebootstrapping.load(Ordering::SeqCst) && snap.removed_by(&c.me).is_none() {
             self.hold(&snap);
             return Ok(());
         }
         self.publish(&snap);
 
-        // 4. Close connections to removed peers. Only a removal record present in the
-        // snapshot justifies `REMOVED` (the peer turns `RefusedAsRemoved` on it); a peer the
-        // snapshot does not know yet (a joiner's provisional target) is not removed, and
-        // step 5 drops non-targets with `SHUTDOWN`.
         for id in c.peers.target_ids() {
             if snap.removed_by(&id).is_some() {
                 c.peers.close(id, REMOVED);
             }
         }
 
-        // 5. Dial every effective member but this node (none once this node is removed).
-        // (a sign-out keeps its targets until a peer has the record, see step 6)
         if snap.removed_by(&c.me).is_none_or(|by| by == c.me) {
             c.peers.set_targets(targets_of(&snap, c.me));
         }
 
-        // 6. This node was removed: stop for good (also across restarts).
         if let Some(by) = snap.removed_by(&c.me) {
             let already = matches!(*c.status.borrow(), NodeStatus::Removed { .. });
             if !already {
@@ -202,8 +189,6 @@ impl Reactor {
             if by != c.me {
                 c.peers.stop();
             } else if !c.signout.begun() {
-                // Sign-out: the record may not have left this node yet, so the sessions stay
-                // until a peer proves it holds the record (`SignOut`).
                 let me = c.me;
                 let seq = c
                     .store
@@ -213,7 +198,6 @@ impl Reactor {
             }
         }
 
-        // 7. No effective host left.
         let no_host = snap.effective_hosts().is_empty();
         if no_host && !self.no_host {
             warn!("no effective host remains in the mesh");
@@ -242,13 +226,11 @@ impl Reactor {
                 .all(|id| snap.is_effective(id));
             grows.then(|| {
                 let mut t = targets_of(snap, c.me);
-                // An address register may not be back yet: keep the one known before.
                 for (id, addr) in &mut t {
                     if addr.is_none() {
                         *addr = cur.addr(id).cloned();
                     }
                 }
-                // Targets added from a resumed re-bootstrap's remembered peers stay.
                 for id in current {
                     if !t.iter().any(|(t, _)| *t == id) {
                         t.push((id, cur.addr(&id).cloned()));

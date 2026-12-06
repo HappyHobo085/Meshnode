@@ -81,7 +81,6 @@ struct SlotTask {
 }
 
 pub(super) async fn run_slot(sh: Arc<Shared>, slot: Arc<Slot>) {
-    // A restart after a panic: the previous run's session is gone.
     let stale_live = {
         let mut s = slot.lock();
         s.cmds = None;
@@ -151,7 +150,6 @@ impl SlotTask {
         }
         self.dialing = None;
         self.probing = None;
-        // A close requested together with the cancellation (step 4: `REMOVED`) wins.
         let code = self.slot.lock().close.take().unwrap_or(SHUTDOWN);
         if let Some(l) = self.live.take() {
             l.conn.close(code, b"shutdown");
@@ -213,8 +211,6 @@ impl SlotTask {
         if self.blocked() {
             return;
         }
-        // Without an address (and no discovery) wait for one: `set_targets` / `add_hint`
-        // kick the task with a backoff reset.
         let Some(addr) = self.dial_addr(self.env().discovery) else {
             return;
         };
@@ -242,7 +238,6 @@ impl SlotTask {
         if self.probing.is_some() || self.blocked() {
             return;
         }
-        // A live session means the endpoint has a path to the peer.
         let resolvable = self.env().discovery || self.live.is_some();
         let Some(addr) = self.dial_addr(resolvable) else {
             return;
@@ -263,8 +258,6 @@ impl SlotTask {
                     s.version = Some(v.clone());
                     std::mem::replace(&mut s.incompatible, incompatible)
                 };
-                // At info only when the state changes: an incompatible peer is re-probed on
-                // every redial.
                 if incompatible && !was {
                     info!(peer, product = %v.product, protocols = ?v.protocols,
                         store_schema = v.store_schema, "peer runs an incompatible version");
@@ -272,7 +265,6 @@ impl SlotTask {
                     debug!(peer, product = %v.product, incompatible, "peer version");
                 }
             }
-            // The last known version stays.
             Err(e) => debug!(peer, error = %e, "version probe failed"),
         }
     }
@@ -294,7 +286,6 @@ impl SlotTask {
             }) => {
                 debug!(peer = %self.slot.peer.short(), %error, alpn_refused, "dial failed");
                 if alpn_refused {
-                    // The peer does not speak this node's sync protocol: learn its version.
                     self.start_probe();
                 }
                 if self.live.is_none() {
@@ -322,10 +313,6 @@ impl SlotTask {
                 self.start_probe();
             }
             Some(cur) => {
-                // Same dialer: the peer replaced a connection it considers dead.
-                // Arriving well after the current one: not a simultaneous dial. A side dials
-                // only while it has no connection, so the peer has lost the current one (it
-                // restarted or crashed); the newer connection wins on both sides.
                 let late = cur.since.elapsed() > DUPLICATE_GRACE;
                 if by == cur.by || by == me.min(peer) || late {
                     debug!(peer = %peer.short(), "replacing the connection");
@@ -365,8 +352,6 @@ impl SlotTask {
             let mut s = self.slot.lock();
             s.live = Some(conn.clone());
             s.cmds = Some(tx);
-            // A sync session runs: the peer speaks this node's sync protocol, so a flag
-            // left from an earlier version is stale (the session's probe refreshes it).
             s.incompatible = false;
         }
         let c = conn.clone();
@@ -379,9 +364,6 @@ impl SlotTask {
             match streams {
                 Ok((mut send, mut recv)) => {
                     let end = run_session(ctx, &mut recv, &mut send, dialer).await;
-                    // Close before the streams drop: dropping an unfinished send stream
-                    // sends a FIN, and a peer reading that EOF first would never see the
-                    // `PROTOCOL` code.
                     if matches!(end, SessionEnd::Protocol(_)) {
                         c.close(PROTOCOL, b"protocol violation");
                     }
@@ -414,7 +396,6 @@ impl SlotTask {
                 _ => None,
             };
         }
-        // The peer's claim that this node was removed (not a signed record, spec §4).
         let refused = matches!(
             l.conn.close_reason(),
             Some(ConnectionError::ApplicationClosed(c)) if c.error_code == REMOVED
@@ -431,7 +412,6 @@ impl SlotTask {
                     debug!(peer, "session closed");
                 }
             }
-            // The session future already closed the connection with `PROTOCOL`.
             SessionEnd::Protocol(m) => warn!(peer, reason = %m, "protocol violation; closed"),
             SessionEnd::Store(e) => warn!(peer, error = %e, "store error; session closed"),
             SessionEnd::Reset => debug!(peer, "store reset; restarting the session"),
@@ -440,17 +420,14 @@ impl SlotTask {
                     peer,
                     "re-bootstrap due (stale store or role upgrade); session stopped"
                 );
-                // Already paused by the session (`check_stale`); the re-bootstrap clears this.
                 self.env().serve_paused.store(true, Ordering::SeqCst);
                 let _ = self.env().stale.try_send(self.slot.peer);
             }
         }
         if self.slot.metrics.rounds_completed.load(Ordering::SeqCst) > l.rounds_at_start || reset {
-            // A reset restarts every session at once (ruling R10).
             self.backoff = self.env().timings.backoff_min;
         }
         if refused {
-            // Spec §4: a refused node keeps trying, but only at the slowest pace.
             self.backoff = self.env().timings.backoff_max;
         }
         self.finish(l);

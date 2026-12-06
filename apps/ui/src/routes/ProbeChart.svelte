@@ -26,10 +26,6 @@
   const running = $derived(stream.kind === "connecting" || stream.kind === "live");
   const summary = $derived(summarize(samples));
 
-  // Chart geometry, in viewBox units. Everything is an SVG attribute: the CSP allows no
-  // inline style strings.
-  // The viewBox follows the figure's real width, so labels stay 12 px on a phone instead of
-  // shrinking with a scaled-down drawing (640 before layout, and in tests).
   let chartWidth = $state(0);
   const W = $derived(Math.max(280, Math.round(chartWidth) || 640));
   const H = 200;
@@ -85,8 +81,6 @@
   }
 
   onMount(() => {
-    // Hidden (window minimised, phone backgrounded): stop measuring, and say so. It is not
-    // restarted when shown again: a new run starts its samples over.
     const stopWatching = onVisibilityChange({
       hidden() {
         if (!running) return;
@@ -325,7 +319,6 @@
     color: var(--ink-2);
   }
 
-  /* The chart takes the device's hue: its trace is that device's colour, as on Home. */
   .chart {
     display: grid;
     gap: var(--s-2);
@@ -354,7 +347,6 @@
     stroke-width: 1;
     stroke-dasharray: 4 4;
   }
-  /* --accent-ink, not --accent: it holds contrast on both paper and graphite at every hue. */
   .trace {
     fill: none;
     stroke: var(--accent-ink);

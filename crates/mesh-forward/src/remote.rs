@@ -169,7 +169,6 @@ impl Inner {
         })?;
         let manifest = match fetch_manifest(&self.node, name).await {
             Ok(Some(m)) => m,
-            // Undeployed since the caller's check.
             Ok(None) => return Err(ForwardError::NotDeployed),
             Err(()) => return Err(ForwardError::NoHost),
         };
@@ -274,7 +273,6 @@ impl Inner {
         let conn = self.node.connect(peer, ALPN_HTTPFWD).await?;
         self.connects.fetch_add(1, Ordering::SeqCst);
         let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
-        // A concurrent request may have connected meanwhile: keep one connection.
         if let Some(c) = conns.get(&peer).filter(|c| c.close_reason().is_none()) {
             conn.close(DROPPED, b"duplicate");
             return Ok(c.clone());
@@ -347,7 +345,6 @@ pub async fn ping(
     let start = Instant::now();
     let deadline = start + limit;
     let timed_out = || PingError::Timeout(limit.as_millis() as u64);
-    // The dial gets a little more than the deadline, so that the deadline reports it.
     let dial = limit + Duration::from_secs(1);
     let conn = timeout_at(deadline, node.connect_within(peer, ALPN_HTTPFWD, dial))
         .await

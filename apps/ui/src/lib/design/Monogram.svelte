@@ -21,7 +21,6 @@
 </span>
 
 <style>
-  /* A squircle-ish tile in the device's hue: soft fill, deep ink, a hairline of the hue. */
   .mono-tile {
     position: relative;
     display: inline-grid;

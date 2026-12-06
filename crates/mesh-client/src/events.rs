@@ -54,7 +54,6 @@ impl Shared {
     }
 
     fn send(&self, e: ClientEvent) {
-        // No receiver is no error.
         let _ = self.tx.send(e);
     }
 
@@ -140,7 +139,6 @@ pub(crate) async fn run(node: NodeHandle, shared: Arc<Shared>, rx: Receivers) {
             r = events.recv() => match r {
                 Ok(NodeEvent::MembersChanged) => {
                     shared.send(ClientEvent::MembersChanged);
-                    // Placement depends on the membership (hosts, their tags).
                     shared.send(ClientEvent::ServicesChanged);
                 }
                 Ok(NodeEvent::PeerUp(_) | NodeEvent::PeerDown(_)) => {
@@ -160,7 +158,6 @@ pub(crate) async fn run(node: NodeHandle, shared: Arc<Shared>, rx: Receivers) {
             r = changes.recv() => match r {
                 Ok(c) if !is_manifest(&c) => {}
                 Ok(_) | Err(RecvError::Lagged(_)) => {
-                    // Take every change already queued: one refresh covers them.
                     while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) =
                         changes.try_recv()
                     {}

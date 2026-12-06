@@ -4,8 +4,6 @@
   import ResetIdentity from "./ResetIdentity.svelte";
 </script>
 
-<!-- Home for a device whose state is `removed`: what happened, the honest limit, and the
-     only way forward (reset, then First run). -->
 <section class="removed" aria-labelledby="removed-title">
   <span class="mark" aria-hidden="true"><Icon name="alert" size={28} /></span>
   <h1 id="removed-title">This device was removed from your mesh</h1>

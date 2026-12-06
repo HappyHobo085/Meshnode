@@ -77,9 +77,6 @@ impl<W: WallClock> Store<W> {
         if vv_get(&tx, &self.node)?.checked_add(1) != Some(seq) {
             return Err(StoreError::Rebootstrapping);
         }
-        // Never reuse a seq held in `ops` or `pending` (would be equivocation).
-        // Unreachable while apply raises `next_seq` for echoed own ops (stored or
-        // pending); kept as a guard.
         let k = keys::op_key(&self.node, seq);
         if tx.open_table(OPS)?.get(k.as_slice())?.is_some()
             || tx.open_table(PENDING)?.get(k.as_slice())?.is_some()

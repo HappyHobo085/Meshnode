@@ -60,7 +60,6 @@ pub(crate) async fn driver(
     let mut members = inner.membership.subscribe();
     let cancel = inner.cancel.clone();
     let mut due = due;
-    // A stale store is reset only right after a session met a fresh Full peer.
     let mut fresh_peer = false;
     loop {
         if due {
@@ -133,7 +132,6 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
     let pending = blocking(move || read_rebootstrap(&d)).await?;
     let file = match pending {
         Some(file) => {
-            // Crash safety: resume at step 3; the export is never recomputed.
             warn!(s = file.s, "resuming an interrupted re-bootstrap");
             pause(inner).await;
             file
@@ -144,16 +142,13 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
                 resume_serving(inner);
                 return Ok(());
             }
-            // From here no own op can be written until step 7.
             pause(inner).await;
-            // 1.
             if upgrade {
                 warn!("this client is a host now; re-bootstrapping as a full replica");
             } else {
                 warn!("store is stale (no full sync for 80 days); re-bootstrapping");
             }
             let _ = inner.events.send(NodeEvent::RebootstrapStarting);
-            // 2. `synced_self_seq` before the reset, which deletes it.
             let (s, last_seq, export) = inner
                 .store
                 .call_raw(|st| {
@@ -184,10 +179,7 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
         }
     };
 
-    // 3. The status changes before the reset, so whoever reads the store while the
-    // status is `Running` reads it whole.
     let s = file.s;
-    // `RefusedAsRemoved` stays visible.
     inner.status.send_if_modified(|st| {
         let running = matches!(st, NodeStatus::Running);
         if running {
@@ -205,21 +197,10 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
             _ = hold.wait_for(|on| !*on) => {}
         }
     }
-    // The reset and the new epoch are one step under `decide` (ruling R9): a round that
-    // records itself (`maybe_complete`) checks its epoch under the same lock, so it either
-    // writes into the old store (which the reset then clears) or sees the new epoch and
-    // records nothing.
-    // A role upgrade asks for everything from here on: every Hello of the new epoch
-    // announces `Full` (with the emptied vector), so the pull credit below is a full one.
-    // Only a pull answering a `Hello` sent from now on counts (ruling I2); new rounds send
-    // one with the emptied vector (a round in progress counts once the next one starts).
     let (pulls, full) = (inner.pulls.clone(), file.full);
     let (next, epoch) = inner
         .store
         .call_raw(move |st| {
-            // Must hold `decide` from the reset through `begin_epoch`: `record_round` and the
-            // `Covered` apply check the epoch under it, which is what keeps a pre-reset round
-            // or marker out of the emptied store (rulings R9, R10).
             let _decide = pulls.decide();
             st.reset_to_empty()?;
             pulls.set_rebuild_full(full);
@@ -228,11 +209,8 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
         })
         .await?;
     inner.peers.start_round_all();
-    // Every writer runs once more, so a session that spans the reset ends now (R10).
     inner.peers.wake_all();
     if next.saturating_sub(1) != file.last_seq {
-        // An own op was written after the export: it is gone, and the store would refuse
-        // every later local write. Never carry on silently.
         error!(
             last_seq = file.last_seq,
             next_seq = next,
@@ -250,16 +228,12 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
         return Ok(());
     }
 
-    // 4. Rounds (a pull: nothing is served) until a peer gave back the synced own ops and
-    // this node's `members` record (without it the re-applied own ops would be held back).
-    // 5. Then re-apply the export; retried until every exported op was accepted.
     let items = Arc::new(file.items);
     loop {
         match wait_for_self_seq(inner, s, epoch).await? {
             Wait::Reached => {}
             Wait::Stopped => return Ok(()),
             Wait::Removed => {
-                // Nothing left to rebuild: the node is stopped for good (spec §3.3 step 6).
                 warn!("this node was removed during its re-bootstrap; abandoning it");
                 blocking(move || remove_rebootstrap(&dir)).await?;
                 inner.pulls.end_rebuild();
@@ -271,7 +245,6 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
         if reapply(inner, items.clone(), file.last_seq).await? {
             break;
         }
-        // `rebootstrap.bin` stays: a crash now resumes and re-applies again.
         warn!("some re-applied own ops were held back; retrying");
         tokio::select! {
             _ = inner.cancel.cancelled() => return Ok(()),
@@ -284,7 +257,6 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
             .await?;
     }
 
-    // 6. Own edits too old to re-apply (R19).
     if !file.expired.is_empty() {
         let keys: Vec<(String, String)> = file
             .expired
@@ -303,16 +275,10 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
             .send(NodeEvent::ExpiredOfflineEdits { count, keys });
     }
 
-    // 7. The store was rebuilt from a Fresh Full peer only (`check_rebuild_source`): it is a
-    // fresh copy now (sub-spec 8a C1c), so it cannot inherit staleness and re-bootstrap
-    // again.
     inner
         .store
         .call_raw(|st| st.refresh_full_sync_time())
         .await?;
-    // A role upgrade is done: the store is a full replica now (sub-spec 8a §3). The scope
-    // flips before serving resumes, and `role.json` is rewritten before `rebootstrap.bin`
-    // goes, so a restart in between still resumes as Full.
     if file.full {
         inner.store.raw().set_scope(Scope::Full);
         let d = dir.clone();
@@ -331,9 +297,7 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
         was
     });
     resume_serving(inner);
-    // The membership rescans held back during the catch-up: one full rescan now.
     inner.force_lagged.notify_one();
-    // A restart during the re-bootstrap may have moved this node's address.
     if let Err(e) = publish_addr(&inner.store, inner.me, &inner.endpoint.addr()).await {
         warn!(error = %e, "could not publish own address");
     }
@@ -358,7 +322,6 @@ async fn reapply(
         .store
         .call_raw(move |st| {
             let mut ops = Vec::new();
-            // The highest exported op seq seen so far.
             let mut highest = 0;
             let covered = |st: &crate::db::CoreStore, ops: &mut Vec<_>, highest: u64| {
                 st.apply_batch(std::mem::take(ops), &*acc)?;
@@ -374,7 +337,6 @@ async fn reapply(
                         if !covered(st, &mut ops, highest)? {
                             return Ok(false);
                         }
-                        // Trusted local data: the marker is its own bound.
                         st.apply_covered(*origin, *upto, *upto, &*acc)?;
                     }
                 }

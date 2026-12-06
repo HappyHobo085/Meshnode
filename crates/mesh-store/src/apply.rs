@@ -266,8 +266,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
 
     /// All of §5.3 for a newly received op.
     pub(crate) fn admit(&mut self, op: SignedOp) -> Result<Outcome, StoreError> {
-        // 1. Mesh, then signature. Ops decoded from the wire are already validated; a
-        //    hand-built op with bad fields (e.g. a NUL in a key) is a caller error.
         if op.body.mesh != self.mesh {
             return Ok(Outcome::Rejected(RejectReason::WrongMesh));
         }
@@ -276,7 +274,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         }
         op.body.validate()?;
 
-        // 2. Duplicate or equivocation, against `ops` and `pending`.
         let (origin, seq) = (op.body.origin, op.body.seq);
         if let Some(first) = self.stored_or_pending(&origin, seq)? {
             if first == op {
@@ -290,7 +287,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
             return Ok(Outcome::Rejected(RejectReason::Equivocation));
         }
 
-        // 3–7.
         let out = self.step(op, self.now_ms)?;
         if matches!(out, Outcome::Applied | Outcome::Ignored) {
             self.drain(origin)?;
@@ -319,14 +315,10 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
     fn step(&mut self, op: SignedOp, first_seen_ms: u64) -> Result<Outcome, StoreError> {
         let (origin, seq) = (op.body.origin, op.body.seq);
         let vv = vv_get(self.tx, &origin)?;
-        // Already covered (seq 0, compacted or reported `Covered`): nothing to merge.
         if seq <= vv {
             return Ok(Outcome::Duplicate);
         }
 
-        // 3. Observe; persist the clock so a reopen never goes backwards.
-        // An own op at or below the clock (re-applied after a reset) is exempt from the
-        // skew check: this node issued it, so its HLC is no evidence of a remote's skew.
         let own_replay = origin == self.node && op.body.hlc <= self.clock.last();
         if !own_replay && let Err(skew) = self.clock.observe(op.body.hlc) {
             tracing::debug!(origin = %origin.short(), seq, "deferring op: {skew}");
@@ -340,13 +332,10 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
             )?;
         }
 
-        // 4. Above a removed origin's cutoff: keep as invalid (covered), don't merge.
-        // Removal records are exempt (node-core spec §2.3): they continue to `judge`.
         if !is_cutoff_exempt(&op.body.payload)
             && removed_get(self.tx, &origin)?.is_some_and(|cutoff| seq > cutoff)
         {
             self.record(&op, true)?;
-            // Compaction ages an invalid op from when it became invalid (Ruling R9).
             self.tx.open_table(SUPERSEDED)?.insert(
                 keys::op_key(&origin, seq).as_slice(),
                 keys::u64_value(self.now_ms).as_slice(),
@@ -357,18 +346,15 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
             return Ok(Outcome::Ignored);
         }
 
-        // 5. Judge.
         let verdict = self.acc.judge(&op.body, &ReadView { tx: self.tx });
         if verdict == Verdict::UnknownOrigin {
             return self.defer(op, DeferReason::UnknownOrigin, first_seen_ms);
         }
 
-        // 6. Gap.
         if seq > vv.saturating_add(1) {
             return self.defer(op, DeferReason::Gap, first_seen_ms);
         }
 
-        // 7. Merge, record, advance the vv.
         let changed = merge::merge_op(self.tx, &op, self.now_ms)?;
         self.record(&op, false)?;
         vv_set(self.tx, &origin, seq)?;
@@ -527,7 +513,6 @@ impl<W: WallClock> Store<W> {
             (out, p.changes)
         };
         if matches!(out, Outcome::Duplicate | Outcome::Rejected(_)) && changes.is_empty() {
-            // Nothing was written; skip the commit's fsync.
             tx.abort()?;
         } else {
             tx.commit()?;
@@ -567,7 +552,6 @@ impl<W: WallClock> Store<W> {
             .iter()
             .any(|o| !matches!(o, Outcome::Duplicate | Outcome::Rejected(_)));
         if !wrote && changes.is_empty() {
-            // Nothing was written; skip the commit's fsync.
             tx.abort()?;
         } else {
             tx.commit()?;
@@ -685,12 +669,10 @@ mod tests {
                 .unwrap();
             tx.commit().unwrap();
         }
-        // Seq 3 is above the cutoff but not contiguous: stored invalid, vv unchanged.
         assert_eq!(s.apply(op(&x, 3, "c"), &All).unwrap(), Outcome::Ignored);
         assert_eq!(s.vv_of(xid).unwrap(), 0);
         assert_eq!(s.apply(op(&x, 1, "a"), &All).unwrap(), Outcome::Applied);
         assert_eq!(s.vv_of(xid).unwrap(), 1);
-        // Seq 2 fills the gap: ignored, and the vv advances over the stored seq 3.
         assert_eq!(s.apply(op(&x, 2, "b"), &All).unwrap(), Outcome::Ignored);
         assert_eq!(s.vv_of(xid).unwrap(), 3);
         assert_eq!(s.get("s", "a").unwrap(), Some(vec![1]));

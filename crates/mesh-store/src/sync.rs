@@ -87,9 +87,6 @@ impl<W: WallClock> Store<W> {
             if ours <= have {
                 continue;
             }
-            // The first seq not yet sent nor covered: everything in `expected..seq` before
-            // an admitted op at `seq` is compacted or filtered out, so one marker covers it.
-            // `have < ours <= u64::MAX`, so `have + 1` cannot overflow.
             let mut expected = have + 1;
             let lo = keys::op_key(&origin, expected);
             let hi = keys::op_key(&origin, ours);
@@ -100,8 +97,6 @@ impl<W: WallClock> Store<W> {
                 walked += 1;
                 if !scope.admits(row.op.body.payload.ns()) {
                     if walked >= budget {
-                        // `expected..=seq` is all filtered or compacted; `items.len() <
-                        // limit` here, so the marker keeps the page within `limit`.
                         items.push(SyncItem::Covered { origin, upto: seq });
                         return Ok(items);
                     }

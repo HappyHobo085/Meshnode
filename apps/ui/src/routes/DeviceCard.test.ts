@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   members: vi.fn(),
   services: vi.fn(),
   remove: vi.fn(),
+  setTagsOf: vi.fn(),
 }));
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
@@ -25,6 +26,7 @@ const PIXEL = member({ id: "bb22", name: "Pixel", platform: "android", accentHue
 beforeEach(() => {
   vi.clearAllMocks();
   api.remove.mockResolvedValue(undefined);
+  api.setTagsOf.mockResolvedValue(undefined);
   api.status.mockResolvedValue(running());
   api.members.mockResolvedValue([DESK]);
   api.services.mockResolvedValue([]);
@@ -101,4 +103,25 @@ it("incompatible_member_shows_its_version_instead_of_offline", () => {
   });
   expect(screen.getByText("Incompatible version (0.2.0)")).toBeInTheDocument();
   expect(screen.queryByText(/Offline/)).toBeNull();
+});
+
+it("edit_tags_of_another_device_saves_through_set_tags_of", async () => {
+  render(DeviceCard, { member: { ...PIXEL, tags: ["phone"] } });
+  await fireEvent.click(screen.getByRole("button", { name: "More actions for Pixel" }));
+  await fireEvent.click(screen.getByRole("menuitem", { name: "Edit tags…" }));
+  const sheet = screen.getByRole("dialog", { name: "Tags of Pixel" });
+  await fireEvent.input(within(sheet).getByLabelText("Add a tag"), {
+    target: { value: "edge" },
+  });
+  await fireEvent.click(within(sheet).getByRole("button", { name: "Add tag" }));
+  await tick();
+  expect(api.setTagsOf).toHaveBeenCalledWith("bb22", ["phone", "edge"]);
+  await vi.waitFor(() =>
+    expect(get(toasts).map((t) => t.message)).toContain("Tags of Pixel saved"),
+  );
+});
+
+it("edit_tags_is_not_offered_on_this_device_card", () => {
+  render(DeviceCard, { member: DESK });
+  expect(screen.queryByRole("button", { name: /More actions/ })).toBeNull();
 });

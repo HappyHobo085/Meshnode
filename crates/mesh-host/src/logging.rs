@@ -19,6 +19,7 @@ const LINES_PER_FRAME: usize = 1000;
 const READ_CHUNK: u64 = 1024 * 1024;
 const TAIL_CHUNK: u64 = 64 * 1024;
 const MAX_TAIL_READ: u64 = 64 * 1024 * 1024;
+const QUIETED: &[&str] = &["iroh_blobs::store::gc=warn"];
 
 pub struct LoggingGuard {
     _file: Option<WorkerGuard>,
@@ -31,7 +32,8 @@ pub fn init(data_dir: &Path, level: &str) -> LoggingGuard {
 pub type ExtraLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 
 pub fn init_with(data_dir: &Path, level: &str, extra: Option<ExtraLayer>) -> LoggingGuard {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(default_directives(level)));
     let dir = logs_dir(data_dir);
     let appender = std::fs::create_dir_all(&dir)
         .map_err(|e| e.to_string())
@@ -68,6 +70,13 @@ pub fn init_with(data_dir: &Path, level: &str, extra: Option<ExtraLayer>) -> Log
             LoggingGuard { _file: None }
         }
     }
+}
+
+fn default_directives(level: &str) -> String {
+    std::iter::once(level)
+        .chain(QUIETED.iter().copied())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 pub(crate) async fn tail(
@@ -224,6 +233,16 @@ fn split_lines(bytes: &[u8]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_directives_parse_and_quiet_gc() {
+        for level in ["trace", "debug", "info", "warn", "error"] {
+            let dirs = default_directives(level);
+            assert!(dirs.starts_with(level), "{dirs}");
+            assert!(dirs.contains("iroh_blobs::store::gc=warn"), "{dirs}");
+            EnvFilter::try_new(&dirs).unwrap();
+        }
+    }
 
     #[test]
     fn last_lines_and_new_lines() {

@@ -77,6 +77,13 @@ impl Ui {
         }
     }
 
+    async fn call_applied(&self, what: &str, req: AdminRequest) -> Result<(), UiError> {
+        match self.call(req).await? {
+            AdminResponse::Ok | AdminResponse::Manifest(_) => Ok(()),
+            other => Err(unexpected(what, other)),
+        }
+    }
+
     pub async fn status(&self) -> Result<StatusDto, UiError> {
         match self.call(AdminRequest::Status).await? {
             AdminResponse::Status(s) => Ok(s.into()),
@@ -268,7 +275,7 @@ impl Ui {
         placement: PlacementDto,
     ) -> Result<(), UiError> {
         let placement = placement.into_placement()?;
-        self.call_ok(
+        self.call_applied(
             "set_placement",
             AdminRequest::SetPlacement { name, placement },
         )
@@ -276,12 +283,12 @@ impl Ui {
     }
 
     pub async fn set_outbound(&self, name: String, outbound: Vec<String>) -> Result<(), UiError> {
-        self.call_ok("set_outbound", AdminRequest::SetOutbound { name, outbound })
+        self.call_applied("set_outbound", AdminRequest::SetOutbound { name, outbound })
             .await
     }
 
     pub async fn set_limits(&self, name: String, limits: LimitsDto) -> Result<(), UiError> {
-        self.call_ok(
+        self.call_applied(
             "set_limits",
             AdminRequest::SetLimits {
                 name,

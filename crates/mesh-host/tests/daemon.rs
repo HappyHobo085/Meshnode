@@ -1055,3 +1055,53 @@ async fn declare_fresh_through_daemon() {
     );
     d.stop().await;
 }
+
+async fn own_tags(d: &D) -> Vec<String> {
+    match d.req(AdminRequest::Status).await {
+        AdminResponse::Status(s) => s.tags,
+        other => panic!("status: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_set_by_a_peer_survive_a_local_rename() {
+    let (a, b) = pair().await;
+    let b_id = match b.req(AdminRequest::Status).await {
+        AdminResponse::Status(s) => s.node_id.expect("b runs"),
+        other => panic!("status: {other:?}"),
+    };
+    let edge = vec!["edge".to_string()];
+    assert_eq!(
+        a.req(AdminRequest::SetTagsOf {
+            id: b_id,
+            tags: edge.clone(),
+        })
+        .await,
+        AdminResponse::Ok
+    );
+    wait_for("b sees the tags a gave it", || async {
+        own_tags(&b).await == edge
+    })
+    .await;
+    assert_eq!(
+        b.req(AdminRequest::SetInfo {
+            name: Some("b2".into()),
+            tags: None,
+        })
+        .await,
+        AdminResponse::Ok
+    );
+    assert_eq!(own_tags(&b).await, edge);
+    match b
+        .req(AdminRequest::ConfigSet {
+            key: "name".into(),
+            value: "b3".into(),
+        })
+        .await
+    {
+        AdminResponse::ConfigSet { restart_required } => assert!(!restart_required),
+        other => panic!("config set: {other:?}"),
+    }
+    assert_eq!(own_tags(&b).await, edge);
+    drop((a, b));
+}

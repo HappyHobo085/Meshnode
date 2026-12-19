@@ -6,9 +6,11 @@
   import Confirm from "../lib/design/Confirm.svelte";
   import Icon from "../lib/design/Icon.svelte";
   import Monogram from "../lib/design/Monogram.svelte";
+  import Sheet from "../lib/design/Sheet.svelte";
   import { platformOf } from "../lib/device";
   import { relativeTime, rtt } from "../lib/format";
   import { refreshNow, toast } from "../lib/stores";
+  import TagEditor from "./TagEditor.svelte";
 
   interface Props {
     member: MemberDto;
@@ -43,6 +45,7 @@
   let menuButton: HTMLButtonElement | undefined = $state();
   let menu: HTMLElement | undefined = $state();
   let confirmRemove = $state(false);
+  let editTags = $state(false);
 
   async function openMenu() {
     menuOpen = true;
@@ -71,6 +74,17 @@
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
   });
+
+  function openTags() {
+    closeMenu(false);
+    editTags = true;
+  }
+
+  async function saveTags(next: string[]) {
+    await api.setTagsOf(member.id, next);
+    await refreshNow();
+    toast(`Tags of ${member.name} saved`);
+  }
 
   function askRemove() {
     closeMenu(false);
@@ -122,6 +136,9 @@
             bind:this={menu}
             onkeydown={onMenuKey}
           >
+            <button type="button" class="menu-item" role="menuitem" onclick={openTags}>
+              <Icon name="tag" size={16} />Edit tags…
+            </button>
             <button type="button" class="menu-item danger" role="menuitem" onclick={askRemove}>
               <Icon name="trash" size={16} />Remove device…
             </button>
@@ -171,6 +188,12 @@
 </Card>
 
 {#if !member.isSelf}
+  <Sheet open={editTags} title="Tags of {member.name}" onclose={() => (editTags = false)}>
+    <div class="tag-sheet">
+      <p>Tags decide which services {member.name} runs.</p>
+      <TagEditor tags={member.tags} hue={member.accentHue} onsave={saveTags} />
+    </div>
+  </Sheet>
   <Confirm
     open={confirmRemove}
     title="Remove {member.name}?"
@@ -290,6 +313,15 @@
   .menu-item:hover,
   .menu-item:focus-visible {
     background: var(--surface-2);
+  }
+
+  .tag-sheet {
+    display: grid;
+    gap: var(--s-4);
+  }
+  .tag-sheet p {
+    margin: 0;
+    color: var(--ink-2);
   }
 
   .facts {

@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { api, toUiError, type ConnectionDto, type Platform, type UiError } from "../lib/api";
   import Button from "../lib/design/Button.svelte";
-  import Chip from "../lib/design/Chip.svelte";
   import Field from "../lib/design/Field.svelte";
   import Icon from "../lib/design/Icon.svelte";
   import { NAME_RULE, validServiceName } from "../lib/service";
@@ -12,10 +11,9 @@
   import ProbeChart from "./ProbeChart.svelte";
   import DeclareFresh from "./DeclareFresh.svelte";
   import ResetIdentity from "./ResetIdentity.svelte";
+  import TagEditor from "./TagEditor.svelte";
 
   const MAX_NAME_BYTES = 64;
-  const MAX_TAGS = 16;
-  const MAX_TAG_BYTES = 32;
   const bytesOf = (s: string) => new TextEncoder().encode(s).length;
 
   const uid = $props.id();
@@ -24,48 +22,21 @@
   let connection: ConnectionDto | null = $state(null);
 
   let name = $state("");
-  let tags: string[] = $state([]);
-  let newTag = $state("");
   let infoDirty = $state(false);
   let infoBusy = $state(false);
   let infoError: UiError | null = $state(null);
-  let tagError: string | null = $state(null);
 
   $effect(() => {
     const s = $status;
     if (!infoDirty && s) {
       name = s.name ?? "";
-      tags = [...s.tags];
     }
   });
 
-  function addTag(e?: SubmitEvent) {
-    e?.preventDefault();
-    const t = newTag.trim();
-    tagError = null;
-    if (!t) return;
-    if (/[,\s]/.test(t)) {
-      tagError = "Use one word per tag, without commas";
-      return;
-    }
-    if (bytesOf(t) > MAX_TAG_BYTES) {
-      tagError = `Keep a tag to ${MAX_TAG_BYTES} characters`;
-      return;
-    }
-    if (!tags.includes(t)) {
-      if (tags.length >= MAX_TAGS) {
-        tagError = `A device can have up to ${MAX_TAGS} tags`;
-        return;
-      }
-      tags = [...tags, t];
-      infoDirty = true;
-    }
-    newTag = "";
-  }
-
-  function removeTag(t: string) {
-    tags = tags.filter((x) => x !== t);
-    infoDirty = true;
+  async function saveTags(next: string[]) {
+    await api.setInfo({ tags: next });
+    await refreshNow();
+    toast("Tags saved");
   }
 
   const nameTrimmed = $derived(name.trim());
@@ -83,10 +54,10 @@
     infoBusy = true;
     infoError = null;
     try {
-      await api.setInfo({ name: nameTrimmed, tags: [...tags] });
+      await api.setInfo({ name: nameTrimmed });
       infoDirty = false;
       await refreshNow();
-      toast("Device saved");
+      toast("Name saved");
     } catch (err) {
       infoError = toUiError(err);
     } finally {
@@ -272,38 +243,6 @@
         autocomplete="off"
         error={infoDirty ? nameProblem : null}
       />
-      <div class="tags-field">
-        <span class="label" id="{uid}-tags">Tags</span>
-        {#if tags.length > 0}
-          <div class="tags wrap" role="list" aria-labelledby="{uid}-tags">
-            {#each tags as t (t)}
-              <span role="listitem"><Chip label={t} onremove={() => removeTag(t)} /></span>
-            {/each}
-          </div>
-        {:else}
-          <p class="none">No tags yet.</p>
-        {/if}
-        <div class="add-tag">
-          <Field
-            label="Add a tag"
-            bind:value={newTag}
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck={false}
-            placeholder="e.g. office"
-            error={tagError}
-            onkeydown={(e: KeyboardEvent) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                addTag();
-              }
-            }}
-          />
-          <Button aria-label="Add tag" onclick={() => addTag()}>
-            <Icon name="plus" size={16} />Add
-          </Button>
-        </div>
-      </div>
       {#if infoError}
         <p class="error" role="alert">
           {infoError.message}{#if infoError.hint}<span class="hint">{infoError.hint}</span>{/if}
@@ -311,9 +250,10 @@
       {/if}
       <div class="actions">
         <Button variant="primary" type="submit" busy={infoBusy} disabled={!!nameProblem}
-          >Save device</Button
+          >Save name</Button
         >
       </div>
+      <TagEditor tags={$status?.tags ?? []} onsave={saveTags} />
       {#if connection}
         <div class="connection">
           <span class="label">Connected to</span>
@@ -602,25 +542,6 @@
   .help {
     font-size: var(--fs-sm);
     color: var(--ink-3);
-  }
-  .tags-field {
-    display: grid;
-    gap: var(--s-2);
-  }
-  .tags {
-    gap: var(--s-2);
-  }
-  .add-tag {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--s-2);
-  }
-  .add-tag :global(.field) {
-    flex: 1;
-    min-width: 0;
-  }
-  .add-tag > :global(.btn) {
-    margin-top: calc(var(--fs-sm) * 1.5 + var(--s-2));
   }
 
   .actions {

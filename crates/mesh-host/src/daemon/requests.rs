@@ -243,14 +243,17 @@ impl Daemon {
             Ok(r) => r,
             Err(e) => return AdminResponse::error(ErrorCode::InvalidArgument, e.to_string()),
         };
-        if !restart_required && let Some(run) = run.as_ref() {
-            if let Err(e) = run
-                .node
-                .set_info(Some(new.name.clone()), Some(new.tags.clone()))
-                .await
-            {
-                return node_error(e).into();
-            }
+        let live = match key {
+            "name" => Some((Some(new.name.clone()), None)),
+            "tags" => Some((None, Some(new.tags.clone()))),
+            _ => None,
+        };
+        if !restart_required
+            && let Some(run) = run.as_ref()
+            && let Some((name, tags)) = live
+            && let Err(e) = run.node.set_info(name, tags).await
+        {
+            return node_error(e).into();
         }
         if let Err(e) = save_config(&new, &inner.data_dir).await {
             return AdminResponse::error(ErrorCode::Internal, e);
@@ -309,15 +312,13 @@ impl Daemon {
             R::SetInfo { name, tags } => {
                 let mut cfg = self.inner.cfg.lock().await;
                 let mut new = cfg.clone();
-                if let Some(n) = name {
-                    new.name = n;
+                if let Some(n) = &name {
+                    new.name = n.clone();
                 }
-                if let Some(t) = tags {
-                    new.tags = t;
+                if let Some(t) = &tags {
+                    new.tags = t.clone();
                 }
-                node.set_info(Some(new.name.clone()), Some(new.tags.clone()))
-                    .await
-                    .map_err(node_error)?;
+                node.set_info(name, tags).await.map_err(node_error)?;
                 self.save_info(&mut cfg, new).await?;
                 AdminResponse::Ok
             }
@@ -327,7 +328,7 @@ impl Daemon {
                     let mut cfg = self.inner.cfg.lock().await;
                     let mut new = cfg.clone();
                     new.tags = tags;
-                    node.set_info(Some(new.name.clone()), Some(new.tags.clone()))
+                    node.set_info(None, Some(new.tags.clone()))
                         .await
                         .map_err(node_error)?;
                     self.save_info(&mut cfg, new).await?;

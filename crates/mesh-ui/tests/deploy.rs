@@ -192,6 +192,55 @@ async fn deploy_static_over_pipe() {
     deploy_and_check(ui).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn service_setters_accept_the_daemon_manifest_reply() {
+    let (d, _dir) = daemon().await;
+    let ui = ui_with(Arc::new(InProcessTransport(d.in_process_admin())));
+    ui.init("test".into()).await.unwrap();
+    deploy_and_check(ui.clone()).await;
+    ui.set_placement(
+        "mysite".into(),
+        PlacementDto::Tags {
+            tags: vec!["edge".into()],
+        },
+    )
+    .await
+    .unwrap();
+    ui.set_outbound("mysite".into(), vec![]).await.unwrap();
+    ui.set_limits(
+        "mysite".into(),
+        LimitsDto {
+            memory_mb: 128,
+            request_timeout_ms: 2000,
+            max_body_bytes: 1 << 16,
+        },
+    )
+    .await
+    .unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let svc = loop {
+        let svc = ui
+            .services()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|s| s.name == "mysite")
+            .unwrap();
+        if svc.version >= 4 || tokio::time::Instant::now() >= deadline {
+            break svc;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert_eq!(svc.version, 4);
+    assert_eq!(
+        svc.placement,
+        PlacementDto::Tags {
+            tags: vec!["edge".into()]
+        }
+    );
+    assert_eq!(svc.limits.memory_mb, 128);
+}
+
 struct Lagging {
     inner: Arc<dyn AdminTransport>,
     lag: Mutex<usize>,

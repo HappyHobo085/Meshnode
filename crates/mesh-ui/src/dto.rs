@@ -345,15 +345,13 @@ pub struct ConfigSetDto {
     pub restart_required: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbeSampleDto {
     pub seq: u32,
-    #[ts(type = "number | null")]
-    pub ms: Option<u64>,
-    #[ts(type = "number | null")]
-    pub connect_ms: Option<u64>,
+    pub ms: Option<f64>,
+    pub connect_ms: Option<f64>,
     pub error: Option<String>,
 }
 

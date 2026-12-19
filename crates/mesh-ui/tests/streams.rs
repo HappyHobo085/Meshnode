@@ -137,11 +137,11 @@ async fn fifth_stream_is_refused() {
 #[test]
 fn parse_probe_line_cases() {
     assert_eq!(
-        parse_probe_line("seq=3 ms=41 connect=12"),
+        parse_probe_line("seq=3 ms=41.2 connect=12.0"),
         Some(ProbeSampleDto {
             seq: 3,
-            ms: Some(41),
-            connect_ms: Some(12),
+            ms: Some(41.2),
+            connect_ms: Some(12.0),
             error: None
         })
     );

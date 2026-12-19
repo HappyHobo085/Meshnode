@@ -113,20 +113,46 @@ it("settings_lists_only_the_spec_keys", async () => {
   expect(screen.getByText("System service")).toBeInTheDocument();
 });
 
-it("settings_saves_name_and_tags_through_set_info", async () => {
+it("settings_saves_the_name_alone_through_set_info", async () => {
   await mount();
   const name = screen.getByLabelText("Device name");
   expect(name).toHaveValue("Desk");
   await fireEvent.input(name, { target: { value: "  Big desk " } });
+  await fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+  await tick();
+  expect(api.setInfo).toHaveBeenCalledWith({ name: "Big desk" });
+  await tick();
+  await tick();
+  expect(get(toasts).map((t) => t.message)).toContain("Name saved");
+});
+
+it("settings_tag_changes_save_at_once", async () => {
+  await mount();
   await fireEvent.input(screen.getByLabelText("Add a tag"), { target: { value: "office" } });
   await fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+  await tick();
+  expect(api.setInfo).toHaveBeenLastCalledWith({ tags: ["desktop", "office"] });
+  await vi.waitFor(() => expect(screen.getByLabelText("Add a tag")).toHaveValue(""));
+  expect(get(toasts).map((t) => t.message)).toContain("Tags saved");
   await fireEvent.click(screen.getByRole("button", { name: "Remove desktop" }));
-  await fireEvent.click(screen.getByRole("button", { name: "Save device" }));
   await tick();
-  expect(api.setInfo).toHaveBeenCalledWith({ name: "Big desk", tags: ["office"] });
-  await tick();
-  await tick();
-  expect(get(toasts).map((t) => t.message)).toContain("Device saved");
+  expect(api.setInfo).toHaveBeenLastCalledWith({ tags: [] });
+  expect(api.setInfo).toHaveBeenCalledTimes(2);
+});
+
+it("settings_tag_save_failure_keeps_the_typed_tag_and_shows_why", async () => {
+  api.setInfo.mockRejectedValue({
+    code: "invalidArgument",
+    message: "too many tags",
+    hint: null,
+    reason: null,
+  });
+  await mount();
+  await fireEvent.input(screen.getByLabelText("Add a tag"), { target: { value: "office" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+  await vi.waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("too many tags"));
+  expect(screen.getByLabelText("Add a tag")).toHaveValue("office");
+  expect(screen.queryByRole("button", { name: "Remove office" })).toBeNull();
 });
 
 it("config_restart_required_notice", async () => {
@@ -296,7 +322,7 @@ it("power_policy_android_only", async () => {
   api.platform.mockResolvedValue("android");
   await mount();
   expect(screen.getByRole("heading", { name: "Battery" })).toBeInTheDocument();
-  expect(api.desktop.connection).toHaveBeenCalledTimes(1); // only by the desktop mount
+  expect(api.desktop.connection).toHaveBeenCalledTimes(1);
   const balanced = screen.getByRole("radio", { name: /Balanced/ });
   expect(balanced).toBeChecked();
   await fireEvent.click(screen.getByRole("radio", { name: /Always on/ }));

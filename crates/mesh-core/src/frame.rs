@@ -1,5 +1,3 @@
-//! Length-prefixed frames: a `u32` big-endian length followed by `mesh_proto::encode` bytes.
-
 use std::io;
 
 use mesh_proto::ProtoError;
@@ -7,12 +5,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-/// Largest frame on `sync/1`: 1 MiB of ops plus 1 KiB of envelope.
 pub const SYNC_MAX_FRAME: usize = 1_049_600;
-/// Largest frame on `join/1`.
 pub const JOIN_MAX_FRAME: usize = 262_144;
-/// The body buffer starts at most this large and grows only as bytes arrive, so a length
-/// prefix alone never reserves the claimed size.
 const INITIAL_BODY: usize = 64 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -39,7 +33,6 @@ pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(
     w.flush().await
 }
 
-/// `Ok(None)` on a clean EOF before the first byte of a length prefix.
 pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(
     r: &mut R,
     max: usize,
@@ -65,8 +58,6 @@ pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(
     Ok(Some(mesh_proto::decode(&body)?))
 }
 
-/// Reads exactly `len` bytes into `body`, growing it as they arrive. A stream that ends
-/// first is `UnexpectedEof`.
 async fn read_body<R: AsyncRead + Unpin>(
     r: &mut R,
     len: usize,

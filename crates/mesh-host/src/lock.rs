@@ -1,12 +1,7 @@
-//! The data directory's advisory lock `<data>/meshd.lock`: held by the daemon for its whole
-//! lifetime and by each local CLI operation (`init`, `join`, `reset-identity`) for its
-//! duration, so two of them never work on one data directory at once.
-
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The lock file's name inside the data directory.
 pub const LOCK_FILE: &str = "meshd.lock";
 
 #[derive(Debug, thiserror::Error)]
@@ -17,14 +12,12 @@ pub enum LockError {
     Io { path: PathBuf, source: io::Error },
 }
 
-/// An exclusive lock on a data directory, released when dropped (or when the process ends).
 #[derive(Debug)]
 pub struct DataLock {
     file: File,
 }
 
 impl DataLock {
-    /// Takes the lock without waiting. The directory must exist.
     pub fn acquire(data_dir: &Path) -> Result<DataLock, LockError> {
         let path = data_dir.join(LOCK_FILE);
         let io_err = |source| LockError::Io {
@@ -46,8 +39,6 @@ impl DataLock {
 }
 
 impl Drop for DataLock {
-    /// Unlocks explicitly: closing the file alone releases the lock only once no copy of
-    /// its descriptor is left, and a process spawned meanwhile holds one until it execs.
     fn drop(&mut self) {
         let _ = self.file.unlock();
     }
@@ -71,8 +62,6 @@ mod tests {
         DataLock::acquire(dir.path()).unwrap();
     }
 
-    /// A process spawned while the lock is held shares its open file description until it
-    /// execs; dropping the lock must release it anyway. The clone stands in for that copy.
     #[test]
     fn drop_releases_the_lock_while_a_copy_is_open() {
         let dir = tempfile::tempdir().unwrap();

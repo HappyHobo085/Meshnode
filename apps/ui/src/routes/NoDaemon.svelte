@@ -7,7 +7,6 @@
   import { navigate } from "../lib/router";
   import { banner, refreshNow, status, toast } from "../lib/stores";
 
-  /** Where `meshd run` writes its log: `<user dir>/meshd.log` (apps/desktop `launch.rs`). */
   const LOG_PATH: Record<Exclude<Platform, "android">, string> = {
     "desktop-windows": String.raw`%LOCALAPPDATA%\Meshnode\meshd.log`,
     "desktop-macos": "~/Library/Application Support/Meshnode/meshd.log",
@@ -23,7 +22,6 @@
   }
 
   let platform: Platform | null = $state(null);
-  /** The `meshd` found next to the app or on PATH; `undefined` while looking. */
   let meshd: string | null | undefined = $state(undefined);
   let phase: Phase = $state("idle");
   let problem: Problem | null = $state(null);
@@ -45,11 +43,8 @@
     }
   }
 
-  /** Why the daemon last refused to start (incompatible data), when it left that word. */
   let startError: string | null = $state(null);
-  /** The service is installed but this account may not reach it (Linux: not in the group). */
   let noAccess = $state(false);
-  /** An action's problem first; otherwise the daemon's own refusal; otherwise no access. */
   const shown: Problem | null = $derived(
     problem ??
       (startError
@@ -66,9 +61,7 @@
   async function loadStartError() {
     try {
       ({ startError, noAccess } = await api.desktop.connection());
-    } catch {
-      // No connection info: the screen works without it.
-    }
+    } catch {}
   }
 
   $effect(() => {

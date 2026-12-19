@@ -1,20 +1,3 @@
-//! `svc_local`: node-local service entries (`meshnode:kv/local`). Never replicated: they
-//! create no op, touch neither the op log nor the version vector, are not in catch-up,
-//! and survive [`Store::reset_to_empty`].
-//!
-//! Rows: `ns \0 key` -> `expiry_ms` (u64 big-endian, 0 = none) `++ value`. An entry is
-//! live while `expiry_ms == 0 || now < expiry_ms`; expired entries are invisible on read
-//! and deleted by [`Store::local_sweep`].
-//!
-//! `svc_local_count`: `ns` -> `count ++ due` (two u64 big-endian). `count` is the number of
-//! rows of `ns` (live or not yet swept). `due` is 0 when no row of `ns` can expire, else a
-//! lower bound on the earliest expiry among its rows: nothing in `ns` has expired before
-//! `due`. So a new key at the cap is refused in O(1) unless `now >= due`, and only then is
-//! the namespace scanned (which frees a slot or makes `due` exact again).
-//!
-//! "Now" is read from the store's wall clock directly, never through the HLC mutex, so
-//! local reads do not wait behind replicated commits.
-
 use std::collections::BTreeMap;
 
 use crate::error::StoreError;
@@ -24,13 +7,9 @@ use mesh_hlc::WallClock;
 use mesh_proto::ProtoError;
 use redb::{ReadableDatabase, ReadableTable, Table};
 
-/// The largest local value, in bytes.
 pub const LOCAL_MAX_VALUE: usize = 64 * 1024;
-/// The most live local keys one namespace may hold.
 pub const LOCAL_MAX_KEYS: u64 = 100_000;
-/// The longest local key, in bytes (as for replicated keys).
 pub const LOCAL_MAX_KEY: usize = 512;
-/// The longest namespace, in bytes (as for replicated namespaces).
 const MAX_NS: usize = 64;
 
 type T<'t> = Table<'t, &'static [u8], &'static [u8]>;
@@ -45,7 +24,6 @@ fn check_ns(ns: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// `ns \0 key`.
 fn row_key(ns: &str, key: &str) -> Vec<u8> {
     let mut k = Vec::with_capacity(ns.len() + 1 + key.len());
     k.extend_from_slice(ns.as_bytes());
@@ -54,7 +32,6 @@ fn row_key(ns: &str, key: &str) -> Vec<u8> {
     k
 }
 
-/// The key range of namespace `ns`: `[ns \0, ns \1)`.
 fn ns_range(ns: &str) -> (Vec<u8>, Vec<u8>) {
     let mut lo = ns.as_bytes().to_vec();
     let mut hi = lo.clone();
@@ -63,7 +40,6 @@ fn ns_range(ns: &str) -> (Vec<u8>, Vec<u8>) {
     (lo, hi)
 }
 
-/// The namespace part of a row key.
 fn ns_of(k: &[u8]) -> Result<&[u8], StoreError> {
     k.iter()
         .position(|b| *b == 0)
@@ -71,7 +47,6 @@ fn ns_of(k: &[u8]) -> Result<&[u8], StoreError> {
         .ok_or_else(|| StoreError::corrupt("svc_local", "row key without a separator"))
 }
 
-/// `(expiry_ms, value)` of a row value.
 fn split_row(v: &[u8]) -> Result<(u64, &[u8]), StoreError> {
     if v.len() < 8 {
         return Err(StoreError::corrupt(
@@ -87,7 +62,6 @@ fn live(expiry_ms: u64, now_ms: u64) -> bool {
     expiry_ms == 0 || now_ms < expiry_ms
 }
 
-/// The earlier of two expiries, where 0 means "none".
 fn earliest(a: u64, b: u64) -> u64 {
     match (a, b) {
         (0, x) | (x, 0) => x,
@@ -95,11 +69,9 @@ fn earliest(a: u64, b: u64) -> u64 {
     }
 }
 
-/// A `svc_local_count` row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct NsMeta {
     count: u64,
-    /// 0: no row can expire; else no row expires before this.
     due: u64,
 }
 
@@ -135,20 +107,14 @@ fn set_meta(c: &mut T<'_>, ns: &[u8], m: NsMeta) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// What a [`sweep`] did.
 struct Swept {
     removed: usize,
-    /// Rows read.
     visited: u64,
-    /// Whether any row or count row changed (worth a commit).
     changed: bool,
 }
 
-/// Deletes the expired rows of `ns` (of every namespace when `ns` is `None`), and sets
-/// each scanned namespace's count and an exact `due` (the earliest surviving expiry).
 fn sweep(t: &mut T<'_>, c: &mut T<'_>, ns: Option<&str>, now_ms: u64) -> Result<Swept, StoreError> {
     let mut doomed = Vec::new();
-    // Per namespace: (rows removed, earliest surviving expiry).
     let mut seen: BTreeMap<Vec<u8>, (u64, u64)> = BTreeMap::new();
     let mut visited = 0;
     {
@@ -195,8 +161,6 @@ fn sweep(t: &mut T<'_>, c: &mut T<'_>, ns: Option<&str>, now_ms: u64) -> Result<
 }
 
 impl<W: WallClock> Store<W> {
-    /// The store's wall clock, the clock local expiries are measured with (read without
-    /// the HLC mutex).
     fn local_now_ms(&self) -> u64 {
         self.wall.now_ms()
     }
@@ -210,14 +174,12 @@ impl<W: WallClock> Store<W> {
     #[cfg(not(feature = "test-hooks"))]
     fn note_scanned(&self, _rows: u64) {}
 
-    /// Rows the local sweeps of this store have read so far (test-hooks only).
     #[cfg(feature = "test-hooks")]
     pub fn local_rows_scanned(&self) -> u64 {
         self.local_scanned
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// The live value of `ns/key`, if any.
     pub fn local_get(&self, ns: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         check_ns(ns)?;
         if key.len() > LOCAL_MAX_KEY {
@@ -233,11 +195,6 @@ impl<W: WallClock> Store<W> {
         Ok(live(expiry, now).then(|| value.to_vec()))
     }
 
-    /// Sets `ns/key` to `value`, expiring `ttl_ms` from now (0 = never); an overwrite
-    /// replaces the expiry. The inner `Err` is a cap breach (key over [`LOCAL_MAX_KEY`]
-    /// bytes, value over [`LOCAL_MAX_VALUE`] bytes, or a new key when `ns` already holds
-    /// [`LOCAL_MAX_KEYS`] live keys); the entry is not written then. A refusal costs no
-    /// scan unless some entry of `ns` may have expired.
     pub fn local_set(
         &self,
         ns: &str,
@@ -306,7 +263,6 @@ impl<W: WallClock> Store<W> {
         Ok(Ok(()))
     }
 
-    /// Deletes `ns/key` (a no-op if absent). `due` stays a valid lower bound.
     pub fn local_delete(&self, ns: &str, key: &str) -> Result<(), StoreError> {
         check_ns(ns)?;
         if key.len() > LOCAL_MAX_KEY {
@@ -332,7 +288,6 @@ impl<W: WallClock> Store<W> {
         Ok(())
     }
 
-    /// Deletes every entry expired at `now_ms`, in all namespaces. Returns how many.
     pub fn local_sweep(&self, now_ms: u64) -> Result<usize, StoreError> {
         let tx = self.db.begin_write()?;
         let s = {
@@ -349,8 +304,6 @@ impl<W: WallClock> Store<W> {
         Ok(s.removed)
     }
 
-    /// Deletes every entry of `ns`, live or not (for a purged data generation), and its
-    /// count row. Returns how many entries.
     pub fn local_drop_namespace(&self, ns: &str) -> Result<usize, StoreError> {
         check_ns(ns)?;
         let (lo, hi) = ns_range(ns);
@@ -376,7 +329,6 @@ impl<W: WallClock> Store<W> {
         Ok(removed)
     }
 
-    /// The namespaces holding local entries (live or not yet swept), sorted.
     pub fn local_namespaces(&self) -> Result<Vec<String>, StoreError> {
         let tx = self.db.begin_read()?;
         let c = tx.open_table(SVC_LOCAL_COUNT)?;
@@ -390,7 +342,6 @@ impl<W: WallClock> Store<W> {
         Ok(out)
     }
 
-    /// The number of live entries of `ns` now (a scan).
     pub fn local_count(&self, ns: &str) -> Result<u64, StoreError> {
         check_ns(ns)?;
         let now = self.local_now_ms();
@@ -407,7 +358,6 @@ impl<W: WallClock> Store<W> {
         Ok(n)
     }
 
-    /// The number of stored entries of `ns`, expired ones not yet swept included.
     pub fn local_count_all(&self, ns: &str) -> Result<u64, StoreError> {
         check_ns(ns)?;
         let tx = self.db.begin_read()?;
@@ -415,8 +365,6 @@ impl<W: WallClock> Store<W> {
         Ok(meta_of(&c, ns.as_bytes())?.count)
     }
 
-    /// Inserts `n` entries `<prefix><i>` (value `[1]`, absolute `expiry_ms`) in one
-    /// transaction, bypassing the caps (to reach them quickly in tests).
     #[cfg(feature = "test-hooks")]
     pub fn local_fill_for_test(
         &self,

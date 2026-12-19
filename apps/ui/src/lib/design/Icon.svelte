@@ -60,7 +60,6 @@
   interface Props {
     name: IconName;
     size?: number;
-    /** A label makes the icon meaningful to screen readers; without one it is decorative. */
     label?: string;
   }
   let { name, size = 20, label }: Props = $props();

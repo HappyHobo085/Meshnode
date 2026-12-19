@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.meshnode_android" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
     </style>
 </resources>

@@ -15,7 +15,6 @@ import logs from "../../routes/Logs.svelte?raw";
 import settings from "../../routes/Settings.svelte?raw";
 import probeChart from "../../routes/ProbeChart.svelte?raw";
 
-/** The rules inside `@media (pointer: coarse) { … }` blocks of a component's <style>. */
 function coarseRules(source: string): string {
   const blocks: string[] = [];
   const re = /@media \(pointer: coarse\) \{/g;

@@ -1,18 +1,12 @@
-//! The outbound HTTP allowlist (sub-spec 3 §3.3): a service may only call the `host:port`
-//! destinations in its manifest.
-
 use http::Uri;
 use http::uri::Scheme;
 use wasmtime_wasi_http::{Error, RequestOptions, WasiBody, WasiHttpHooks};
 
-/// Denied requests logged one by one per request; the rest get one summary line.
 const LOGGED_DENIALS: u32 = 10;
 
-/// The `wasi:http` hooks of one request.
 pub(crate) struct Outbound {
     service: String,
     allowed: Vec<String>,
-    /// Requests denied so far in this request.
     denied: u32,
 }
 
@@ -25,15 +19,11 @@ impl Outbound {
         }
     }
 
-    /// Counts a denial; true while it should be logged on its own.
     fn note_denied(&mut self) -> bool {
         self.denied = self.denied.saturating_add(1);
         self.denied <= LOGGED_DENIALS
     }
 
-    /// Whether `uri`'s `host:port` equals an allowlist entry, ignoring case. The port
-    /// defaults to 443 for `https` and 80 for `http`; a URI without a host, or with userinfo
-    /// in its authority, is never allowed.
     fn allows(&self, uri: &Uri) -> bool {
         let Some(dest) = destination(uri) else {
             return false;

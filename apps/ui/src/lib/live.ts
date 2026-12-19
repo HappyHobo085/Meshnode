@@ -1,16 +1,5 @@
 import { toUiError, type OnEnd, type StreamHandle, type UiError } from "./api";
 
-/**
- * Where a live view (log follow, probe) stands:
- * - `connecting`: asked for, not yet open;
- * - `live`: items are arriving;
- * - `ended`: the stream finished normally;
- * - `disconnected`: the connection was lost (an error event, or the daemon unreachable);
- *   the view offers "Disconnected — Resume";
- * - `busy`: too many live views are open (the daemon allows 4), whether refused at the
- *   start or by the stream's first event;
- * - `failed`: it could not start for another reason.
- */
 export type LiveState =
   | { kind: "idle" }
   | { kind: "connecting" }
@@ -21,14 +10,9 @@ export type LiveState =
   | { kind: "failed"; error: UiError };
 
 export interface Live {
-  /** Stops the stream; safe to call before it has opened and more than once. */
   close(): void;
 }
 
-/**
- * Opens a stream with `start` and reports its state through `onState`. Closing before the
- * stream has opened cancels it as soon as it does, so an unmounted view never leaks one.
- */
 export function openLive(
   start: (onEnd: OnEnd) => Promise<StreamHandle>,
   onState: (s: LiveState) => void,
@@ -73,11 +57,6 @@ export function openLive(
 
 type VisibilityDoc = Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
 
-/**
- * Calls `hidden` when the page is hidden (the window minimised, the phone app
- * backgrounded) and `visible` when it is shown again. Returns the function that stops
- * listening. Live views use it to end their stream while nobody can see it.
- */
 export function onVisibilityChange(
   handlers: { hidden: () => void; visible: () => void },
   doc: VisibilityDoc = document,

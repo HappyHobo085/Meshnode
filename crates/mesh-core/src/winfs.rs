@@ -1,5 +1,3 @@
-//! Windows-only file helpers for `local`: a durable rename and an owner-only DACL.
-
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -28,13 +26,6 @@ fn wide(p: &Path) -> Vec<u16> {
         .collect()
 }
 
-/// Renames `from` to `to` and returns only once the rename is on disk
-/// (`MOVEFILE_WRITE_THROUGH`). Without `replace` it fails with `AlreadyExists` if `to`
-/// exists.
-///
-/// While another handle has `to` open (a reader, an antivirus scan), replacing it fails
-/// with `ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION` until that handle closes, so
-/// those are retried for up to about two seconds.
 pub(crate) fn durable_rename(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
     const ATTEMPTS: u32 = 40;
     let mut flags = MOVEFILE_WRITE_THROUGH;
@@ -60,8 +51,6 @@ pub(crate) fn durable_rename(from: &Path, to: &Path, replace: bool) -> io::Resul
     }
 }
 
-/// The current process user's `TOKEN_USER` (its SID points into the returned buffer).
-/// `u64` elements keep the buffer aligned for the structure.
 pub(crate) fn current_user() -> io::Result<Vec<u64>> {
     let mut token: HANDLE = std::ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
@@ -87,9 +76,6 @@ pub(crate) fn current_user() -> io::Result<Vec<u64>> {
     Ok(buf)
 }
 
-/// Replaces the DACL of `path` with one granting full access to the current user only,
-/// with inheritance from the parent directory disabled (spec §3.1: `node.key` is
-/// owner-only).
 pub(crate) fn restrict_to_current_user(path: &Path) -> io::Result<()> {
     let user = current_user()?;
     let sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
@@ -121,12 +107,6 @@ pub(crate) fn restrict_to_current_user(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Adds read access for Authenticated Users (S-1-5-11) to `path` as its one explicit ACE,
-/// keeping the entries it inherits from its directory: an unprotected DACL "inherits ACEs
-/// from the parent object"
-/// (<https://learn.microsoft.com/en-us/windows/win32/secauthz/security-information>).
-/// For non-secret files in a directory the user cannot list (a direct open works through
-/// the default bypass-traverse privilege).
 pub(crate) fn grant_read_to_authenticated_users(path: &Path) -> io::Result<()> {
     let mut sid_buf = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
     let sid = sid_buf.as_mut_ptr().cast::<c_void>();
@@ -180,8 +160,6 @@ mod tests {
 
     use super::*;
 
-    /// The DACL of `path`: whether it is protected, and each ACE's type, mask and whether
-    /// its SID is the current user's.
     fn read_dacl(path: &Path) -> (bool, Vec<(u8, u32, bool)>) {
         let user = current_user().unwrap();
         let me = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };

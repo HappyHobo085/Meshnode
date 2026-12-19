@@ -1,5 +1,3 @@
-//! Gateway configuration (spec §4.1).
-
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -7,13 +5,9 @@ use mesh_proto::valid_service_name;
 
 use crate::error::GatewayError;
 
-/// Where the gateway listens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GatewayConfig {
-    /// The main listener; must be loopback.
     pub listen: SocketAddr,
-    /// Extra listeners on `listen`'s IP: port to the service it serves. A port of 0 picks
-    /// a free one (tests).
     pub ports: BTreeMap<u16, String>,
 }
 
@@ -27,8 +21,6 @@ impl Default for GatewayConfig {
 }
 
 impl GatewayConfig {
-    /// Rejects a non-loopback address, an invalid service name, or a mapping that
-    /// collides with the main port.
     pub fn validate(&self) -> Result<(), GatewayError> {
         if !self.listen.ip().is_loopback() {
             return Err(GatewayError::Invalid(format!(

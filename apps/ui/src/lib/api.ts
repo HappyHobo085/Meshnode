@@ -40,20 +40,16 @@ export type {
   UiErrorCode,
 };
 
-/** Android's power policy (ruling R6: exactly these values). */
 export type PowerPolicy = "balanced" | "always-on" | "saver";
 
-/** A live view (log follow, probe) that can be stopped. */
 export interface StreamHandle {
   id: number;
   cancel(): Promise<void>;
 }
 
-/** Called once when a stream finishes: `null` for a normal end, or the error that ended it. */
 export type OnEnd = (error: UiError | null) => void;
 
 export interface ProbeArgs {
-  /** Hex prefix of the node id to probe. */
   nodePrefix: string;
   count: number;
   intervalMs: number;
@@ -86,7 +82,6 @@ export function isUiError(e: unknown): e is UiError {
   );
 }
 
-/** Anything thrown by Tauri (a `UiError`, an ACL refusal string, an Error) as a `UiError`. */
 export function toUiError(e: unknown): UiError {
   if (isUiError(e)) {
     return { code: e.code, message: e.message, hint: e.hint ?? null, reason: e.reason ?? null };
@@ -103,7 +98,6 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
-/** A picker that rejects with `pickerCancelled` when nothing is chosen, as `string | null`. */
 async function picked(p: Promise<string | null>): Promise<string | null> {
   try {
     return await p;
@@ -161,7 +155,6 @@ export const api = {
   join: (ticket: string, name: string) => call<StatusDto>("join", { ticket, name }),
   invite: (role: RoleDto, ttlS: number) => call<InviteDto>("invite", { role, ttlS }),
   remove: (idHex: string) => call<void>("remove", { idHex }),
-  /** Change this device's name and/or tags; an omitted field is left as it is. */
   setInfo: (info: { name?: string; tags?: string[] }) =>
     call<void>("set_info", { name: info.name ?? null, tags: info.tags ?? null }),
   setTagsOf: (idHex: string, tags: string[]) => call<void>("set_tags_of", { idHex, tags }),
@@ -176,21 +169,16 @@ export const api = {
   configGet: () => call<ConfigEntry[]>("config_get"),
   configSet: (key: string, value: string) => call<ConfigSetDto>("config_set", { key, value }),
   resetIdentity: () => call<StatusDto>("reset_identity"),
-  /** The owner declares this node up to date (deletions other hosts cleaned up may return). */
   declareFresh: () => call<void>("declare_fresh"),
   platform: () => call<Platform>("platform"),
 
-  /** Follow the daemon log: the last `lines` lines, then new ones as they arrive. */
   logsFollow: (lines: number, onLine: (line: string) => void, onEnd?: OnEnd) =>
     stream<string>("logs_follow", { lines }, onLine, onEnd),
-  /** Latency probe of one node: `count` samples, one every `intervalMs`. */
   probe: (args: ProbeArgs, onSample: (s: ProbeSampleDto) => void, onEnd?: OnEnd) =>
     stream<ProbeSampleDto>("probe", { ...args }, onSample, onEnd),
   cancelStream: (streamId: number) => call<void>("cancel_stream", { streamId }),
 
-  /** Desktop-only commands. */
   desktop: {
-    /** Deploy a site folder; `onProgress` receives the bytes sent so far. */
     deployStaticDir: (
       path: string,
       name: string,
@@ -205,32 +193,22 @@ export const api = {
       }),
     connection: () => call<ConnectionDto>("connection"),
     locateMeshd: () => call<string | null>("locate_meshd"),
-    /**
-     * Locate meshd…: the system dialog, opened by Rust, which accepts only a file named
-     * `meshd` / `meshd.exe` and remembers it. Its path, or `null` when cancelled.
-     */
     locateMeshdDialog: () => picked(call<string>("locate_meshd_dialog")),
     daemonRunUser: () => call<ConnectionDto>("daemon_run_user"),
     daemonInstall: () => call<ConnectionDto>("daemon_install"),
-    /** A folder from the system dialog, or `null` when cancelled. */
     pickFolder: () => picked(call<string>("pick_folder")),
-    /** A file with extension `ext` (e.g. "wasm") from the system dialog, or `null`. */
     pickFile: (ext: string) => picked(call<string>("pick_file", { ext })),
     openUrl: (url: string) => call<void>("open_url", { url }),
-    /** This machine's host name, offered as the device name on First run. */
     defaultDeviceName: () => call<string>("default_device_name"),
   },
 
-  /** Android-only commands (the Rust side lands with the Android shell). */
   android: {
     nodeRunning: () => call<boolean>("node_running"),
     serviceStart: () => call<void>("service_start"),
     serviceStop: () => call<void>("service_stop"),
     powerPolicyGet: () => call<PowerPolicy>("power_policy_get"),
     powerPolicySet: (policy: PowerPolicy) => call<void>("power_policy_set", { policy }),
-    /** A folder (SAF tree URI), or `null` when cancelled. */
     pickTree: () => picked(call<string | null>("pick_tree")),
-    /** A `.wasm` file copied to the app cache (its path), or `null` (ruling R5). */
     pickWasm: () => picked(call<string | null>("pick_wasm")),
     deployStaticTree: (
       treeUri: string,
@@ -244,11 +222,6 @@ export const api = {
         opts,
         progress: progressChannel(onProgress),
       }),
-    /**
-     * Scan one QR code with the camera; resolves with its text. The plugin's `scan` fails
-     * without the camera permission (it does not ask), so this asks first; a refusal is an
-     * `io` error telling the user to paste the invite.
-     */
     scan: async (): Promise<string> => {
       try {
         let camera = await checkPermissions();

@@ -1,5 +1,3 @@
-//! UI-shaped data (camelCase JSON, ids as lowercase hex), exported to TypeScript.
-
 use mesh_admin::{
     DaemonState, LocalStateView, MemberInfoView, ServiceInfoView, ServiceKindView, StatusInfo,
 };
@@ -9,7 +7,6 @@ use ts_rs::TS;
 
 use crate::error::UiError;
 
-/// A stable colour for a node: the first two id bytes modulo 360.
 pub fn accent_hue(id: &NodeId) -> u16 {
     u16::from_be_bytes([id.0[0], id.0[1]]) % 360
 }
@@ -143,9 +140,7 @@ pub struct MemberDto {
     #[ts(type = "number")]
     pub lag: u64,
     pub accent_hue: u16,
-    /// The member's product version, once known.
     pub version: Option<String>,
-    /// The member runs a version this node cannot sync with.
     pub incompatible: bool,
 }
 
@@ -306,7 +301,6 @@ impl From<ServiceInfoView> for ServiceDto {
     }
 }
 
-/// What a deploy sets on the new manifest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -326,7 +320,6 @@ impl DeployOptsDto {
     }
 }
 
-/// An invite for another device (filled in by the pairing commands).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -352,7 +345,6 @@ pub struct ConfigSetDto {
     pub restart_required: bool,
 }
 
-/// One latency probe sample: either timings or an error.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -365,7 +357,6 @@ pub struct ProbeSampleDto {
     pub error: Option<String>,
 }
 
-/// Parses `seq=<n> ms=<total> connect=<connect_ms>` or `seq=<n> error=<reason>`.
 pub fn parse_probe_line(line: &str) -> Option<ProbeSampleDto> {
     let rest = line.strip_prefix("seq=")?;
     let (seq, rest) = rest.split_once(' ')?;
@@ -389,8 +380,6 @@ pub fn parse_probe_line(line: &str) -> Option<ProbeSampleDto> {
     })
 }
 
-/// One message on a live view's channel (log follow, probe): an item, the end, or the
-/// error that ended it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -400,31 +389,21 @@ pub enum StreamEvent<T> {
     Error { error: UiError },
 }
 
-/// Which daemon the desktop app talks to.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum ConnectionKindDto {
-    /// The installed system service.
     System,
-    /// A daemon running as the user.
     User,
     None,
 }
 
-/// The desktop app's connection: which daemon, and whether a second, separate one runs
-/// too (both the service and a per-user daemon answer).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionDto {
     pub kind: ConnectionKindDto,
     pub other_running: bool,
-    /// With no daemon (`None`): why its last start was refused, from a candidate data
-    /// directory's `start-error.txt` (incompatible data, spec 8b §5.2).
     pub start_error: Option<String>,
-    /// With no daemon (`None`): the system service's data directory is there but this user
-    /// may not reach its admin endpoint (Linux: not in the `meshnode` group, or not logged in
-    /// again since joining it).
     pub no_access: bool,
 }

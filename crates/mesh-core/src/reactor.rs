@@ -1,7 +1,3 @@
-//! The change reactor (spec §3.3): store `Change` events are only wake-up signals. Every
-//! event wakes every session's live push; a `_mesh` event or a `Lagged` error runs a full
-//! membership rescan, so a lost event costs nothing.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +18,6 @@ use crate::node::NodeStatus;
 use crate::peers::{PeerManager, SignOut};
 use crate::transport::REMOVED;
 
-/// Everything a rescan reads or updates; cloned into each reactor run.
 #[derive(Clone)]
 pub(crate) struct ReactorCtx {
     pub store: StoreHandle,
@@ -33,24 +28,17 @@ pub(crate) struct ReactorCtx {
     pub status: Arc<watch::Sender<NodeStatus>>,
     pub peers: PeerManager,
     pub events: broadcast::Sender<NodeEvent>,
-    /// Test hook: behave as if the change subscription lagged.
     pub force_lagged: Arc<Notify>,
-    /// Test hook: discard change events (see `Node::lose_events`).
     pub lose_events: Arc<AtomicBool>,
     pub signout: Arc<SignOut>,
-    /// Set while a re-bootstrap runs (the node's `serve_paused`); see [`Reactor::rescan`].
     pub rebootstrapping: Arc<AtomicBool>,
 }
 
 pub(crate) struct Reactor {
     ctx: ReactorCtx,
-    /// Subscribed at construction, so a rescan run before `run` misses no event.
     rx: Receiver<Change>,
-    /// Whether a rescan already ran since `rx` was subscribed.
     scanned: bool,
-    /// Cutoffs already passed to `on_removal`; cleared on `Lagged` and on restart.
     applied: HashMap<NodeId, u64>,
-    /// Whether `NoEffectiveHost` was emitted for the current state.
     no_host: bool,
 }
 
@@ -65,8 +53,6 @@ impl Reactor {
         }
     }
 
-    /// Rescans once unless that already happened since the subscription (a restart after
-    /// a panic gets a fresh reactor), then reacts to events until cancelled.
     pub async fn run(mut self, cancel: CancellationToken) {
         if !self.scanned {
             self.rescan_logged(true).await;
@@ -117,13 +103,6 @@ impl Reactor {
         }
     }
 
-    /// One full membership rescan (spec §3.3 steps 1–7).
-    ///
-    /// While a re-bootstrap runs, the store is emptied and refilled by the catch-up, so a
-    /// snapshot read from it may lack members it held before. Then, unless the snapshot
-    /// holds a removal record of this node, only steps 1–3 run followed by
-    /// [`Reactor::hold`]: membership only grows, only peers with a removal record are
-    /// closed, and the re-bootstrap ends with a full rescan.
     pub async fn rescan(&mut self, lagged: bool) -> Result<(), NodeError> {
         let c = &self.ctx;
         if lagged {
@@ -207,9 +186,6 @@ impl Reactor {
         Ok(())
     }
 
-    /// The rescan's end while a re-bootstrap runs (see [`Reactor::rescan`]): peers with a
-    /// removal record are closed (presence is reliable, absence is not); the snapshot and
-    /// the targets are replaced only if membership grows, and no target is dropped.
     fn hold(&self, snap: &Arc<MembershipSnapshot>) {
         let c = &self.ctx;
         let current = c.peers.target_ids();
@@ -245,7 +221,6 @@ impl Reactor {
         }
     }
 
-    /// Replaces the membership snapshot; `MembersChanged` if it differs.
     fn publish(&self, snap: &Arc<MembershipSnapshot>) {
         let c = &self.ctx;
         let changed = **c.membership.borrow() != **snap;
@@ -256,7 +231,6 @@ impl Reactor {
     }
 }
 
-/// Every effective member but `me`, with its address.
 fn targets_of(snap: &MembershipSnapshot, me: NodeId) -> Vec<(NodeId, Option<NodeAddrBytes>)> {
     snap.effective_members()
         .into_iter()

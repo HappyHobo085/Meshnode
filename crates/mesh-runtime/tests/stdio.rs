@@ -29,8 +29,6 @@ impl MakeWriter<'_> for Capture {
     }
 }
 
-/// The guest runs on another thread than the test, so the subscriber is global. Tests tell
-/// their lines apart by content.
 fn log() -> &'static Capture {
     static LOG: OnceLock<Capture> = OnceLock::new();
     LOG.get_or_init(|| {
@@ -44,7 +42,6 @@ fn log() -> &'static Capture {
     })
 }
 
-/// Runs `echo` on `uri`; returns everything logged so far.
 async fn run_echo(uri: &str) -> String {
     let capture = log();
     let rt = Runtime::new(RuntimeConfig::default()).unwrap();

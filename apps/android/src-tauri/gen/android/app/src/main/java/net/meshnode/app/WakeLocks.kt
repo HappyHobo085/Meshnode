@@ -7,17 +7,10 @@ import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import net.meshnode.ffi.FfiWakeLockSink
 
-/**
- * mesh-ffi's wake-lock sink: one non-reference-counted `PARTIAL_WAKE_LOCK` per tag.
- *
- * Rust calls these under its own mutex, so they never block, never throw and never call
- * back into mesh-ffi.
- */
 class WakeLocks private constructor(context: Context) : FfiWakeLockSink {
   private val power = context.applicationContext.getSystemService(PowerManager::class.java)
   private val locks = ConcurrentHashMap<String, PowerManager.WakeLock>()
 
-  /** Takes or refreshes the lock for [tag]; `ULong.MAX_VALUE` means no timeout. */
   @SuppressLint("WakelockTimeout")
   override fun acquire(tag: String, maxMs: ULong) {
     try {
@@ -42,7 +35,6 @@ class WakeLocks private constructor(context: Context) : FfiWakeLockSink {
     }
   }
 
-  /** Releases every lock held (the service is going away). */
   fun releaseAll() {
     for (tag in locks.keys) release(tag)
   }
@@ -52,7 +44,6 @@ class WakeLocks private constructor(context: Context) : FfiWakeLockSink {
 
     @Volatile private var instance: WakeLocks? = null
 
-    /** The process-wide sink. */
     fun get(context: Context): WakeLocks =
       instance ?: synchronized(this) { instance ?: WakeLocks(context).also { instance = it } }
   }

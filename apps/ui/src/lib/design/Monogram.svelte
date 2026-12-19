@@ -3,10 +3,8 @@
 
   interface Props {
     name: string;
-    /** The device's accent hue (`accentHue` from Rust). */
     hue: number;
     size?: "sm" | "md" | "lg" | "xl";
-    /** Shows the online state as a dot on the tile's corner (with text for screen readers). */
     online?: boolean | null;
   }
   let { name, hue, size = "md", online = null }: Props = $props();

@@ -9,14 +9,12 @@
   import { niceCeiling, PROBE, summarize } from "../lib/probe";
 
   interface Props {
-    /** The other devices in the mesh (this one can't be probed). */
     devices: MemberDto[];
   }
   let { devices }: Props = $props();
 
   const uid = $props.id();
   let chosenId = $state<string | null>(null);
-  /** The device the samples on screen belong to. */
   let target = $state<MemberDto | null>(null);
   let samples: ProbeSampleDto[] = $state([]);
   let stream = $state<LiveState>({ kind: "idle" });
@@ -56,7 +54,6 @@
       : "Latency chart",
   );
 
-  /** The measurement was stopped because the page was hidden. */
   let pausedHidden = $state(false);
 
   function start() {

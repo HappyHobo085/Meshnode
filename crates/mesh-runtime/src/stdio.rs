@@ -1,5 +1,3 @@
-//! Guest stdout and stderr, line-buffered into `tracing` (sub-spec 3 §2.2).
-
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -11,11 +9,8 @@ use tokio::io::AsyncWrite;
 use wasmtime_wasi::cli::{IsTerminal, StdoutStream};
 use wasmtime_wasi::p2::{OutputStream, Pollable, StreamResult};
 
-/// The longest line logged; the rest of a longer line is dropped.
 const MAX_LINE: usize = 4096;
-/// Lines logged per stream and request; a guest printing in a loop cannot flood the log.
 const MAX_LINES: usize = 1000;
-/// Bytes one write may carry, as reported by `check-write`.
 const WRITE_CHUNK: usize = 64 * 1024;
 
 #[derive(Clone, Copy)]
@@ -24,12 +19,9 @@ pub(crate) enum Stream {
     Stderr,
 }
 
-/// A guest's stdout or stderr: every call to `async_stream` / `p2_stream` yields a stream
-/// with its own line buffer, logging under `service`.
 pub(crate) struct GuestOutput {
     service: String,
     stream: Stream,
-    /// Lines seen so far, shared by every sink of this stream.
     lines: Arc<AtomicUsize>,
 }
 
@@ -68,13 +60,10 @@ impl StdoutStream for GuestOutput {
     }
 }
 
-/// Splits written bytes into lines and logs each. A partial last line is logged when the
-/// sink is dropped, which happens when the instance's resource table is.
 struct LineSink {
     service: String,
     stream: Stream,
     lines: Arc<AtomicUsize>,
-    /// The current line, at most [`MAX_LINE`] bytes; the rest of a longer line is dropped.
     line: Vec<u8>,
 }
 

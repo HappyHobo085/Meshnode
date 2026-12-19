@@ -8,11 +8,6 @@ import net.meshnode.client.MeshClient
 import net.meshnode.client.MeshClientException
 import net.meshnode.client.MeshClientOptions
 
-/**
- * The bindings against the host library, without a mesh (sub-spec 8a §6.4): the library
- * loads through JNA, the suspend calls bridge to Rust's async exports, and the Rust errors
- * arrive as the sealed MeshClientException's variants.
- */
 class MeshClientJvmTest {
     @Test
     fun joinWithAnInvalidTicketThrowsInvalidTicket() = runBlocking {

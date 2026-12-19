@@ -1,6 +1,3 @@
-//! Serving one HTTP request with a fresh instance of a loaded component, within the
-//! service's limits (sub-spec 3 §3.3).
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -20,35 +17,19 @@ use crate::RequestCtx;
 use crate::engine::TickerHandle;
 use crate::host::{KvStatus, State};
 
-/// Node-wide state shared by every request a `Runtime` serves.
 pub(crate) struct Shared {
-    /// One permit per request allowed to run at once.
     pub(crate) in_flight: Arc<Semaphore>,
-    /// The memory budget in MiB: the permits of `memory` when none is reserved.
     pub(crate) max_memory_mb: u32,
-    /// One permit per MiB of the budget; a request reserves its `limits.memory_mb`.
     pub(crate) memory: Arc<Semaphore>,
-    /// Instances created so far (a test hook reads it).
     pub(crate) instantiations: Arc<AtomicU64>,
-    /// Keeps the epoch ticking while a guest runs.
     pub(crate) ticker: TickerHandle,
-    /// The `wasi:clocks/wall-clock` time every guest sees, in ms since the UNIX epoch, or
-    /// [`REAL_WALL_CLOCK`] for the host's real clock. Only a test hook changes it
-    /// (`Runtime::set_wall_clock_ms`).
     pub(crate) fixed_wall_ms: Arc<AtomicI64>,
 }
 
-/// [`Shared::fixed_wall_ms`] when guests see the real wall clock.
 pub(crate) const REAL_WALL_CLOCK: i64 = i64::MIN;
 
-/// The body of the `503` for a request the memory budget cannot take.
 const MEMORY_EXHAUSTED: &str = "Memory budget exhausted";
 
-/// Serves `req` within `ctx.limits`: an oversized request body is refused before
-/// anything is instantiated (`413`), and so is a `memory_mb` larger than the whole
-/// memory budget (`503`); everything after that, including the waits for an in-flight
-/// slot and for the memory reservation, and host calls, runs under `request_timeout_ms`
-/// (`504`, or `503` if it ran out while waiting for memory).
 pub(crate) async fn serve(
     pre: &ProxyPre<State>,
     shared: &Shared,
@@ -95,11 +76,6 @@ pub(crate) async fn serve(
     }
 }
 
-/// Waits for an in-flight slot, then reserves `limits.memory_mb` of the memory budget
-/// (`waiting_for_memory` is true during that wait), instantiates `pre` in a new store
-/// that yields every epoch tick and traps once `deadline` has passed, calls
-/// `wasi:http/incoming-handler.handle` and collects the response. Every failure becomes
-/// an error status.
 async fn run(
     pre: &ProxyPre<State>,
     shared: &Shared,
@@ -224,8 +200,6 @@ enum BodyError {
     Stream(wasmtime_wasi_http::Error),
 }
 
-/// Reads `body` frame by frame, failing as soon as it would exceed `max_body_bytes`, so
-/// at most the limit plus one frame is ever buffered. Trailers are ignored.
 async fn collect_capped(mut body: HyperOutgoingBody, limits: Limits) -> Result<Bytes, BodyError> {
     let mut buf = BytesMut::new();
     while let Some(frame) = body.frame().await {
@@ -240,7 +214,6 @@ async fn collect_capped(mut body: HyperOutgoingBody, limits: Limits) -> Result<B
     Ok(buf.freeze())
 }
 
-/// `wasi:http` needs an authority; a path-only request without `Host` gets the service name.
 fn with_authority(mut req: Request<Bytes>, service: &str) -> Request<Bytes> {
     if req.uri().authority().is_none()
         && !req.headers().contains_key(header::HOST)
@@ -251,8 +224,6 @@ fn with_authority(mut req: Request<Bytes>, service: &str) -> Request<Bytes> {
     req
 }
 
-/// A guest trap: `504` for an expired epoch deadline, else the status of the KV error
-/// that caused it, else `500` (out-of-memory included).
 fn trapped(service: &str, kv_status: &KvStatus, err: &wasmtime::Error) -> Response<Bytes> {
     if err.downcast_ref::<Trap>() == Some(&Trap::Interrupt) {
         tracing::warn!(service, "guest exceeded its deadline: {err:?}");
@@ -288,7 +259,6 @@ fn status(code: StatusCode) -> Response<Bytes> {
     resp
 }
 
-/// Stops the guest task if the request future is dropped.
 struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
 
 impl<T> Drop for AbortOnDrop<T> {

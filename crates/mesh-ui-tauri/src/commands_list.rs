@@ -1,6 +1,3 @@
-
-/// The shared Tauri commands, by name. `deploy_static_dir` is not among them: only the
-/// desktop app registers it (Android deploys from a document tree instead).
 pub const COMMANDS: &[&str] = &[
     "status",
     "members",

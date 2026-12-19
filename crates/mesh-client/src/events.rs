@@ -1,6 +1,3 @@
-//! What a client tells its subscribers, and the task that derives it from the node's events
-//! and store changes.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -11,32 +8,21 @@ use mesh_proto::{Role, ServiceManifest};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
-/// Events published to [`crate::MeshClient::subscribe`] receivers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClientEvent {
-    /// The membership or a member's link (online, RTT) changed: read `members()` again.
     MembersChanged,
-    /// A service was deployed, changed or undeployed, or the hosts that may run one
-    /// changed: read `services()` again.
     ServicesChanged,
-    /// This client was removed from the mesh. Sent once; every call fails with
-    /// [`crate::ClientError::Removed`] from now on.
     Removed,
-    /// At least one host is online again (after none was, or at start).
     Online,
-    /// No host is online any more.
     Offline,
 }
 
 const CAPACITY: usize = 256;
-/// `_mesh` registers holding service manifests.
 const MANIFEST_PREFIX: &str = "service/";
 
-/// State shared by the client and its event task.
 pub(crate) struct Shared {
     tx: broadcast::Sender<ClientEvent>,
     removed: AtomicBool,
-    /// Every readable manifest, as of the last refresh (the sync `services()` reads it).
     manifests: Mutex<Vec<ServiceManifest>>,
 }
 
@@ -57,8 +43,6 @@ impl Shared {
         let _ = self.tx.send(e);
     }
 
-    /// Whether this client has been removed, from the flag or the node's status (sending
-    /// `Removed` the first time it is seen).
     pub(crate) fn is_removed(&self, node: &NodeHandle) -> bool {
         if self.removed.load(Ordering::SeqCst) {
             return true;
@@ -89,7 +73,6 @@ impl Shared {
     }
 }
 
-/// Online effective hosts other than this node.
 pub(crate) fn online_hosts(node: &NodeHandle) -> usize {
     let me = node.node_id();
     node.members()
@@ -98,7 +81,6 @@ pub(crate) fn online_hosts(node: &NodeHandle) -> usize {
         .count()
 }
 
-/// The node's receivers, taken before the first manifest read so no change is missed.
 pub(crate) struct Receivers {
     events: broadcast::Receiver<NodeEvent>,
     changes: broadcast::Receiver<Change>,
@@ -117,7 +99,6 @@ fn is_manifest(c: &Change) -> bool {
     c.ns == MESH_NS && matches!(&c.kind, ChangeKind::Key(k) if k.starts_with(MANIFEST_PREFIX))
 }
 
-/// Runs until the node's channels close (or the task is aborted at shutdown).
 pub(crate) async fn run(node: NodeHandle, shared: Arc<Shared>, rx: Receivers) {
     let Receivers {
         mut events,

@@ -1,5 +1,3 @@
-//! Blob GC (spec §5.5): service blobs unreferenced for 24 h are removed.
-
 mod common;
 
 use std::path::Path;
@@ -30,7 +28,6 @@ async fn one(gc_every: Option<Duration>) -> One {
     one_with(gc_every, None).await
 }
 
-/// [`one`] with another iroh-blobs GC tick (one blob removal takes about three ticks).
 async fn one_with(gc_every: Option<Duration>, blob_gc_tick: Option<Duration>) -> One {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = test_cfg(dir.path(), "n0");
@@ -227,8 +224,6 @@ async fn hourly_task_removes_without_gc_now() {
     t.shutdown().await;
 }
 
-/// Records v1 as unreferenced, moves to +24 h, and returns with a GC pass held between
-/// deciding to remove v1 and removing it.
 async fn held_at_boundary(t: &One) -> BlobHash {
     let v1 = t.deploy("web", "counter", 1).await;
     t.deploy("web", "echo", 2).await;
@@ -313,8 +308,6 @@ async fn gc_rechecks_manifests_before_removing() {
     t.shutdown().await;
 }
 
-/// A pass removes all its doomed blobs with one sweep: three blobs take about as long as
-/// one removal (two to three blob-GC ticks), not three removals in a row (six or more).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn gc_removes_many_blobs_in_one_sweep() {
     let tick = Duration::from_secs(1);
@@ -346,8 +339,6 @@ async fn gc_removes_many_blobs_in_one_sweep() {
     t.shutdown().await;
 }
 
-/// Only service blobs are collected: a blob the app added to the node's blob store itself
-/// survives, while an unreferenced service module is removed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn gc_leaves_blobs_services_do_not_own() {
     let t = one(None).await;
@@ -380,7 +371,6 @@ async fn gc_leaves_blobs_services_do_not_own() {
     t.shutdown().await;
 }
 
-/// The node's `svc_local` entries of namespace `ns` (live and expired).
 async fn local_rows(t: &One, ns: &str) -> usize {
     let ns = ns.to_owned();
     t.node

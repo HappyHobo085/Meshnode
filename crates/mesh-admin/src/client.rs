@@ -1,5 +1,3 @@
-//! The admin client used by the `meshd` CLI.
-
 use std::path::PathBuf;
 
 use futures_util::Stream;
@@ -15,18 +13,13 @@ use crate::transport::{AdminStream, Endpoint, connect_raw};
 
 const MAX_HELLO_FRAME: usize = 1024;
 
-/// One connection to the daemon. Requests run one at a time.
 pub struct AdminClient {
     conn: AdminStream,
     state: DaemonState,
-    /// An exchange did not finish (an error, a dropped future or stream, or a refused
-    /// upload after which the daemon closes): the connection can no longer be used.
     broken: bool,
 }
 
 impl AdminClient {
-    /// Connects and exchanges `Hello`. [`AdminError::NotRunning`] when no daemon listens;
-    /// [`AdminError::VersionMismatch`] when it speaks another protocol version.
     pub async fn connect(endpoint: &Endpoint) -> Result<AdminClient, AdminError> {
         let mut conn = connect_raw(endpoint).await?;
         let state = handshake(&mut conn).await?;
@@ -37,13 +30,10 @@ impl AdminClient {
         })
     }
 
-    /// The daemon's state as of the `Hello` exchange.
     pub fn daemon_state(&self) -> DaemonState {
         self.state
     }
 
-    /// Sends one request and returns the daemon's response (which may be
-    /// [`AdminResponse::Error`]). `DeployStatic`, `LogsTail` and `Probe` have their own methods.
     pub async fn request(&mut self, req: AdminRequest) -> Result<AdminResponse, AdminError> {
         if crate::server::needs_own_method(&req) {
             return Err(AdminError::Protocol(
@@ -57,9 +47,6 @@ impl AdminClient {
         Ok(resp)
     }
 
-    /// Deploys a static site, streaming each file from disk (`files` pairs the uploaded
-    /// path and size with the local file). Paths and sizes are checked before anything is
-    /// sent. After an `Error` response the connection is not reused.
     pub async fn deploy_static(
         &mut self,
         name: String,
@@ -85,10 +72,6 @@ impl AdminClient {
         .await
     }
 
-    /// Deploys a static site whose file contents come from `read`, called once per entry of
-    /// `files`, in order. Paths and declared sizes are checked before anything is sent, and
-    /// each read must return exactly the declared size. After an `Error` response the
-    /// connection is not reused.
     pub async fn deploy_static_from(
         &mut self,
         name: String,
@@ -125,8 +108,6 @@ impl AdminClient {
         Ok(resp)
     }
 
-    /// The last `lines` lines of the daemon's log, then, with `follow`, new lines as they
-    /// are written. Dropping a stream before it ends leaves the connection unusable.
     pub fn logs_tail(
         &mut self,
         lines: u32,
@@ -135,8 +116,6 @@ impl AdminClient {
         self.stream_lines(AdminRequest::LogsTail { lines, follow })
     }
 
-    /// The lines of a line-streaming request (`Probe`), until the daemon ends it. Dropping
-    /// a stream before it ends leaves the connection unusable.
     pub fn probe(
         &mut self,
         node: String,
@@ -185,7 +164,6 @@ impl AdminClient {
         })
     }
 
-    /// Sends a request frame, marking the connection busy until its exchange completes.
     async fn start(&mut self, req: &AdminRequest) -> Result<(), AdminError> {
         if self.broken {
             return Err(AdminError::Protocol(
@@ -211,7 +189,6 @@ fn size_changed(path: &std::path::Path, len: u64, declared: u64) -> AdminError {
     ))
 }
 
-/// Sends our `Hello` and checks the daemon's.
 async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
 ) -> Result<DaemonState, AdminError> {

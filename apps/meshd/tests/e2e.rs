@@ -1,6 +1,3 @@
-//! End to end through the real `meshd` binary: two daemons on temporary data directories,
-//! driven only by the command line and plain HTTP on loopback.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -38,12 +35,9 @@ fn status(data: &Path) -> serde_json::Value {
     serde_json::from_str(&ok(data, &["status", "--json"])).expect("status json")
 }
 
-/// A `meshd run` child, killed on drop (so also when the test panics).
 struct Running(Child);
 
 impl Running {
-    /// Asks the daemon to stop (Ctrl-C equivalent on Unix; killed on Windows, where a console
-    /// child cannot be signalled from here) and waits for it to exit.
     fn stop(&mut self) -> std::process::ExitStatus {
         #[cfg(unix)]
         {
@@ -96,8 +90,6 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Starts an uninitialised daemon (offline, gateway on a free loopback port) and waits for
-/// its admin endpoint.
 fn start() -> Node {
     for _ in 0..2 {
         if let Some(node) = try_start() {
@@ -151,8 +143,6 @@ fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
     }
 }
 
-/// `(status, body)` of a GET with an explicit Host header, or `None` while the gateway is
-/// not answering yet.
 fn http_get(port: u16, host: &str, path: &str) -> Option<(u16, String)> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(20))).ok()?;

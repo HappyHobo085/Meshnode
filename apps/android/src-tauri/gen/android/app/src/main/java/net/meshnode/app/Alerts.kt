@@ -8,11 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 
-/**
- * Ordinary (not foreground) notifications on their own channel. Used when Android refused
- * to start the service from the background: tapping opens the app, whose start (an
- * APP_OPEN, from the foreground) is allowed.
- */
 object Alerts {
   private const val CHANNEL_ID = "meshnode-alerts"
   private const val RESTART_ID = 2
@@ -44,7 +39,6 @@ object Alerts {
     }
   }
 
-  /** Removes the restart alert (the service is in the foreground again). */
   fun clearRestartNeeded(context: Context) {
     try {
       context.getSystemService(NotificationManager::class.java)?.cancel(RESTART_ID)

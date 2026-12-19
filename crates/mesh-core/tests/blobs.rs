@@ -1,5 +1,3 @@
-//! Minimal blobs (spec §8): add, fetch from members, pin, behind the gate.
-
 mod common;
 
 use std::path::Path;
@@ -15,7 +13,6 @@ use tokio::time::timeout;
 
 const TTL: Duration = Duration::from_secs(900);
 
-/// Founder A plus joined B, with each seeing the other online.
 async fn pair(da: &Path, db: &Path) -> (Node, Node) {
     let a = Node::create_mesh(test_cfg(da, "a").0).await.unwrap();
     let ticket = a.invite(Role::Host, TTL).await.unwrap();

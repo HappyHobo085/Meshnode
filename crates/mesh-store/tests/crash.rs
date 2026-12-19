@@ -1,5 +1,3 @@
-//! Crash safety: a hard-killed writer leaves a consistent, reopenable store.
-
 mod common;
 
 use common::{node, store};
@@ -16,7 +14,6 @@ const T0: u64 = 1_700_000_000_000;
 const ROUNDS: usize = 5;
 const MIN_COMMITS: u64 = 200;
 
-/// Child: writes forever, printing each committed seq. Never returns.
 fn run_child(dir: &Path) -> ! {
     let clock = ManualClock::new(T0);
     let s = store(dir, 1, &clock);

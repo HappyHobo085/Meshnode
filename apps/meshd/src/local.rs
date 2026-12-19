@@ -1,6 +1,3 @@
-//! `init`, `join` and `reset-identity` on the data directory when no daemon is reachable
-//! (spec §6.2). The node runs only for as long as the command needs it.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -15,16 +12,13 @@ use tokio::time::{Instant, sleep};
 use crate::commands::{CliError, confirm};
 use crate::output::say;
 
-/// How long a local `join` waits for the first sync.
 const FIRST_SYNC_WAIT: Duration = Duration::from_secs(60);
-/// How long `reset-identity` waits for an opened node to show that it was removed.
 const REMOVED_WAIT: Duration = Duration::from_secs(5);
 
 fn failed(what: &str, e: impl std::fmt::Display) -> CliError {
     CliError::failed(format!("{what}: {e}"))
 }
 
-/// The config with `name` set; the data directory created.
 fn prepare(data: &Path, name: &str) -> Result<MeshdConfig, CliError> {
     let mut cfg =
         MeshdConfig::load_or_default(data).map_err(|e| CliError::failed(e.to_string()))?;
@@ -35,13 +29,10 @@ fn prepare(data: &Path, name: &str) -> Result<MeshdConfig, CliError> {
     Ok(cfg)
 }
 
-/// The data directory's lock, held for the whole operation.
 fn lock(data: &Path) -> Result<DataLock, CliError> {
     DataLock::acquire(data).map_err(|e| CliError::failed(e.to_string()))
 }
 
-/// Saves `meshd.toml` after the node was created or joined; when that fails, removes
-/// `mesh.json` again so the directory can be used for a fresh init or join.
 fn save_or_roll_back(cfg: &MeshdConfig, data: &Path) -> Result<(), CliError> {
     cfg.save(data).map_err(|e| {
         let _ = remove_genesis(data);
@@ -96,7 +87,6 @@ pub async fn join(data: &Path, ticket: &str, name: &str) -> Result<(), CliError>
     Ok(())
 }
 
-/// Only for a node that was removed from its mesh (or never initialised).
 pub async fn reset_identity(data: &Path, yes: bool) -> Result<(), CliError> {
     if !data.exists() {
         say!("Nothing to reset: {} does not exist.", data.display());

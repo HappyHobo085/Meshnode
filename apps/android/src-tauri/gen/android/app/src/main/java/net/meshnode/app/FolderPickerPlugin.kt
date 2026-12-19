@@ -37,16 +37,10 @@ class PickFileArgs {
   var mime: String = "*/*"
 }
 
-/**
- * The Storage Access Framework for the Rust side (spec §7.2): pick a document tree and list
- * and read its files (a static site deploy), or pick one file and copy it to the app cache
- * (a `.wasm` deploy). Listing, reading and copying run off the main thread.
- */
 @TauriPlugin
 class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
   private val io = Executors.newSingleThreadExecutor()
 
-  /** `ACTION_OPEN_DOCUMENT_TREE`; resolves `{uri}` (absent when cancelled). */
   @Command
   fun pickTree(invoke: Invoke) {
     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -68,7 +62,6 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve(out)
   }
 
-  /** Gives back the persisted read grant taken by `pickTree`. */
   @Command
   fun release(invoke: Invoke) {
     val args = invoke.parseArgs(TreeArgs::class.java)
@@ -81,11 +74,6 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
-  /**
-   * Every file under the tree: resolves `{files: [{path, size, uri}]}`, `path` relative to the
-   * tree root (see [SafPaths]). Rejects a name that cannot be part of an upload path, and stops
-   * past [MAX_FILES] files.
-   */
   @Command
   fun list(invoke: Invoke) {
     val args = invoke.parseArgs(TreeArgs::class.java)
@@ -142,10 +130,6 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /**
-   * At most `len` bytes of a document from `offset`: resolves `{data}` (base64; shorter than
-   * `len` only at the end). Sequential reads of one document reuse its open stream.
-   */
   @Command
   fun read(invoke: Invoke) {
     val args = invoke.parseArgs(ReadArgs::class.java)
@@ -172,7 +156,6 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /** The open document being read (used on the `io` thread only). */
   private class Reading(val uri: String, val input: InputStream, var position: Long)
 
   private var reading: Reading? = null
@@ -196,7 +179,6 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
     reading = null
   }
 
-  /** `ACTION_OPEN_DOCUMENT` for one file of type `mime`; resolves `{path}` of its copy in the cache. */
   @Command
   fun pickFile(invoke: Invoke) {
     val args = invoke.parseArgs(PickFileArgs::class.java)
@@ -263,13 +245,9 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   companion object {
-    /** The reject code for what breaks the upload rules (an invalid argument on the Rust side). */
     const val INVALID = "invalid"
-    /** mesh-admin's `MAX_UPLOAD_FILES`. */
     const val MAX_FILES = 100_000
-    /** mesh-admin's `MAX_UPLOAD_FILE` (64 MiB). */
     const val MAX_FILE = 64L * 1024 * 1024
-    /** The largest `read` (the Rust side asks for 1 MiB). */
     const val MAX_CHUNK = 4 * 1024 * 1024
   }
 }

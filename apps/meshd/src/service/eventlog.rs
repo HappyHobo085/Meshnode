@@ -1,11 +1,3 @@
-//! The Windows Event Log source `Meshnode` (spec §6.5): registered by `service install`,
-//! written to by the service for its start, stop and a fatal startup error.
-//!
-//! The source has no message table of its own. It names `EventCreate.exe` as its message
-//! file, whose table maps every event id from 1 to 1000 to the message `%1` — the
-//! approach `eventcreate.exe` itself uses for the sources it creates — so each entry shows
-//! its single text string as written, without a "description cannot be found" preamble.
-
 use std::io;
 
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, WIN32_ERROR};
@@ -20,27 +12,20 @@ use windows_sys::Win32::System::Registry::{
 
 use super::windows::wide;
 
-/// The event source's name.
 pub const SOURCE: &str = "Meshnode";
-/// The source's registry key under `HKEY_LOCAL_MACHINE`.
 pub const REGISTRY_KEY: &str = r"SYSTEM\CurrentControlSet\Services\EventLog\Application\Meshnode";
-/// The message file: event ids 1–1000, each formatted as its first string.
 pub const MESSAGE_FILE: &str = r"%SystemRoot%\System32\EventCreate.exe";
-/// Error, warning and information entries.
 const TYPES_SUPPORTED: u32 = 0x7;
 
-/// What an entry reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     Started,
     Stopped,
     StartFailed,
-    /// The running service ended on an internal error (a panic).
     Crashed,
 }
 
 impl Event {
-    /// The entry's event id, within `EventCreate.exe`'s 1–1000.
     pub fn id(self) -> u32 {
         match self {
             Event::Started => 1,
@@ -66,7 +51,6 @@ fn check(code: WIN32_ERROR) -> io::Result<()> {
     }
 }
 
-/// Creates (or updates) the source's registry key. Needs Administrator.
 pub fn register() -> io::Result<()> {
     let key = wide(REGISTRY_KEY);
     let mut hkey: HKEY = std::ptr::null_mut();
@@ -115,7 +99,6 @@ fn as_bytes(w: &[u16]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(w.as_ptr().cast(), std::mem::size_of_val(w)) }
 }
 
-/// Deletes the source's registry key; a missing key is fine. Needs Administrator.
 pub fn unregister() -> io::Result<()> {
     let key = wide(REGISTRY_KEY);
     match unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, key.as_ptr()) } {
@@ -124,22 +107,18 @@ pub fn unregister() -> io::Result<()> {
     }
 }
 
-/// A handle for writing entries under the source.
 pub struct EventLog(HANDLE);
 
 unsafe impl Send for EventLog {}
 unsafe impl Sync for EventLog {}
 
 impl EventLog {
-    /// Opens the source; `None` when the Event Log refuses (entries are then skipped).
     pub fn open() -> Option<EventLog> {
         let source = wide(SOURCE);
         let handle = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
         (!handle.is_null()).then_some(EventLog(handle))
     }
 
-    /// Writes one entry with `message` as its text; failures are ignored (the same text
-    /// also goes to the log file).
     pub fn report(&self, event: Event, message: &str) {
         let text = wide(message);
         let strings = [text.as_ptr()];

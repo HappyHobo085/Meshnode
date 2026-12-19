@@ -5,7 +5,6 @@
 
   interface Props {
     state: BannerState | null;
-    /** Platform actions: desktop (Run / Install / Locate), Android (Start). */
     actions?: Snippet<[BannerState]>;
   }
   let { state, actions }: Props = $props();

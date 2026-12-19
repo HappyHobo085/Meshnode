@@ -1,5 +1,3 @@
-//! THROWAWAY SPIKE — not production code. Answers Meshnode spec §14 step 0.
-//! Library used by the CLI (`src/bin.rs`, run via `adb shell`) and by the spike APK (JNI, `android` module).
 use std::{
     io::Write,
     sync::{Arc, Mutex, OnceLock},
@@ -48,8 +46,6 @@ pub async fn run_cli(args: Vec<String>) -> Result<()> {
     }
 }
 
-// ---------------------------------------------------------------- wasm
-
 pub struct State {
     wasi: WasiCtx,
     http: WasiHttpCtx,
@@ -66,7 +62,6 @@ impl WasiHttpView for State {
     }
 }
 
-/// Compile → serialize → in-memory deserialize → n requests. Returns the ProxyPre for reuse.
 pub async fn wasm_prepare(bytes: &[u8], mode: &str) -> Result<ProxyPre<State>> {
     let mut cfg = Config::new();
     cfg.epoch_interruption(true);
@@ -149,8 +144,6 @@ pub async fn handle(pre: &ProxyPre<State>, path: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-// ---------------------------------------------------------------- iroh
-
 fn load_key(path: Option<String>) -> Result<SecretKey> {
     let Some(p) = path else { return Ok(SecretKey::generate()) };
     if let Ok(b) = std::fs::read(&p) {
@@ -217,8 +210,6 @@ fn path_desc(conn: &Connection) -> String {
         .join(" ")
 }
 
-/// Ping on one long-lived connection; reconnect on failure. If `wasm` is given, also serve one
-/// wasm request per tick to prove the JIT keeps working in the background.
 pub async fn dial(id: &str, interval: u64, count: Option<u64>, wasm: Option<Arc<ProxyPre<State>>>) -> Result<()> {
     let id: EndpointId = id.parse()?;
     let ep = Endpoint::builder(presets::N0).bind().await?;
@@ -297,7 +288,6 @@ mod android {
     static STARTED: OnceLock<()> = OnceLock::new();
     const GUEST: &[u8] = include_bytes!("../../guest/target/wasm32-wasip2/release/guest.wasm");
 
-    /// com.meshnode.spike.Native.start(Context ctx, String filesDir, String peerId, int intervalSecs)
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_meshnode_spike_Native_start<'l>(
         mut env: JNIEnv<'l>,
@@ -342,7 +332,6 @@ mod android {
         });
     }
 
-    /// Lets Java write markers (screen on/off, doze changes) into the same log.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_meshnode_spike_Native_mark<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, msg: JString<'l>) {
         let msg: String = env.get_string(&msg).map(Into::into).unwrap_or_default();

@@ -1,23 +1,18 @@
-//! Hybrid logical clock: 48-bit Unix milliseconds | 16-bit logical counter.
-
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Maximum tolerated remote-ahead-of-wall skew (5 minutes).
 pub const MAX_SKEW_MS: u64 = 300_000;
 
 const MS_LIMIT: u64 = 1 << 48;
 
-/// 48-bit Unix milliseconds | 16-bit logical counter, totally ordered as a `u64`.
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Serialize, Deserialize)]
 pub struct Hlc(u64);
 
 impl Hlc {
     pub const ZERO: Hlc = Hlc(0);
 
-    /// Panics if `ms >= 2^48`.
     pub fn new(ms: u64, counter: u16) -> Hlc {
         assert!(ms < MS_LIMIT, "Hlc ms out of 48-bit range");
         Hlc((ms << 16) | u64::from(counter))
@@ -40,12 +35,10 @@ impl Hlc {
     }
 }
 
-/// Source of wall-clock milliseconds.
 pub trait WallClock: Send + Sync {
     fn now_ms(&self) -> u64;
 }
 
-/// Wall clock backed by the system time.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct SystemClock;
 
@@ -58,7 +51,6 @@ impl WallClock for SystemClock {
     }
 }
 
-/// Settable clock for tests; clones share the same time.
 #[derive(Clone, Debug, Default)]
 pub struct ManualClock(Arc<AtomicU64>);
 
@@ -82,7 +74,6 @@ impl WallClock for ManualClock {
     }
 }
 
-/// Returned by [`Clock::observe`] when the remote timestamp is too far ahead.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Skew {
     pub remote_ms: u64,
@@ -106,8 +97,6 @@ pub struct Clock<W: WallClock> {
     wall: W,
 }
 
-/// Build the next timestamp at `ms`, where `prev` is the highest counter already
-/// used at that `ms` (if any). Overflow carries into `ms`.
 fn next(ms: u64, prev: Option<u16>) -> Hlc {
     match prev {
         None => Hlc::new(ms, 0),
@@ -119,12 +108,10 @@ fn next(ms: u64, prev: Option<u16>) -> Hlc {
 }
 
 impl<W: WallClock> Clock<W> {
-    /// `floor` is the highest HLC already persisted; the clock never goes below it.
     pub fn new(wall: W, floor: Hlc) -> Self {
         Clock { last: floor, wall }
     }
 
-    /// Local event.
     pub fn tick(&mut self) -> Hlc {
         let ms = self.wall.now_ms().max(self.last.ms());
         let prev = (ms == self.last.ms()).then(|| self.last.counter());
@@ -132,8 +119,6 @@ impl<W: WallClock> Clock<W> {
         self.last
     }
 
-    /// Receive event. Errs (without advancing) if `remote` is more than
-    /// [`MAX_SKEW_MS`] ahead of the wall clock.
     pub fn observe(&mut self, remote: Hlc) -> Result<Hlc, Skew> {
         let wall = self.wall.now_ms();
         if remote.ms() > wall.saturating_add(MAX_SKEW_MS) {

@@ -3,12 +3,9 @@
 
   interface Props {
     label: string;
-    /** A toggle chip (filters, placement tags): renders a pressed/unpressed button. */
     selected?: boolean;
     onclick?: () => void;
-    /** Adds a remove button (tag editors). */
     onremove?: () => void;
-    /** Tints the chip with a device's hue. */
     hue?: number | null;
     mono?: boolean;
   }

@@ -1,10 +1,3 @@
-//! The process-global host and its UniFFI exports.
-//!
-//! Every export runs its work on the host's own runtime (a UniFFI async call is polled by
-//! the foreign executor, so the work is spawned there and its handle awaited) and catches
-//! panics: a panic is logged, recorded as [`FfiStatus::last_error`], and leaves the host
-//! in a defined state (stopped, if it happened during [`start`]).
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -26,30 +19,19 @@ use mesh_host::{
 };
 use tracing::{error, info, warn};
 
-/// The host runtime's worker threads.
 const WORKER_THREADS: usize = 2;
-/// How often [`stop`] looks whether the last other user of the daemon (a wake) let go.
 const RELEASE_POLL: Duration = Duration::from_millis(20);
-/// When [`stop`] warns that it is still waiting for the daemon.
 const RELEASE_WARN: Duration = Duration::from_secs(15);
 
-/// Kotlin gets a flat exception (`FfiException.Start` etc.) whose `message` is this
-/// error's text: a variant field named `message` would clash with `Throwable.message` in
-/// the generated Kotlin.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum FfiError {
-    /// Android: `MeshNative.initAndroid(context)` has not run.
     #[error("the Android context is not initialised (call MeshNative.initAndroid first)")]
     NotInitialised,
-    /// Another host (in this process with another data directory, or another process)
-    /// runs.
     #[error("already running: {message}")]
     AlreadyRunning { message: String },
     #[error("cannot start the host: {message}")]
     Start { message: String },
-    /// The data (or `meshd.toml`) was written by an incompatible Meshnode version: the
-    /// app must not retry on its own (spec 8b §5.2).
     #[error("{message}")]
     Incompatible { message: String },
     #[error("the host is not running")]
@@ -60,7 +42,6 @@ pub enum FfiError {
     Panic { message: String },
 }
 
-/// The host's state: `Stopped` when no daemon runs, otherwise the daemon's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize)]
 pub enum FfiState {
     Stopped,
@@ -70,30 +51,18 @@ pub enum FfiState {
     Rebootstrapping,
 }
 
-/// [`mesh_host::HostStatus`], plus the last start error or panic.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize)]
 pub struct FfiStatus {
     pub state: FfiState,
-    /// Hex, while a node runs.
     pub node_id: Option<String>,
-    /// The mesh id in hex, while a node runs.
     pub mesh_name: Option<String>,
     pub services_hosted: u32,
     pub peers_online: u32,
-    /// The gateway's main port first, then the mapped ones.
     pub gateway_ports: Vec<u16>,
-    /// Why the last start failed, why `initAndroid` failed, or the last panic; cleared
-    /// by a successful start.
     pub last_error: Option<String>,
-    /// The power policy in force (from `meshd.toml`, changed by [`set_power_policy`]); `None`
-    /// when stopped.
     pub power_policy: Option<FfiPowerPolicy>,
 }
 
-/// Why [`wake`] is called. Informational: it is logged, and `Alarm` also takes the
-/// `"alarm"` wake lock; the catch-up is the same for every reason. `Boot` and `Incoming`
-/// are reserved: the app sends only `Alarm` and `Network` (a start after boot dials anyway,
-/// and mesh-core catches up on incoming traffic by itself).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiWakeReason {
     Alarm,
@@ -109,53 +78,39 @@ pub enum FfiPowerPolicy {
     Saver,
 }
 
-/// One file of a static site.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct FfiFile {
     pub path: String,
     pub data: Vec<u8>,
 }
 
-/// The platform's wake locks (Android `PowerManager.PARTIAL_WAKE_LOCK`, one per tag).
-/// `acquire` on a held tag refreshes its timeout; `max_ms == u64::MAX` (Kotlin
-/// `ULong.MAX_VALUE`) means no timeout. Both must return quickly and must not call back
-/// into this library.
 #[uniffi::export(with_foreign)]
 pub trait FfiWakeLockSink: Send + Sync {
     fn acquire(&self, tag: String, max_ms: u64);
     fn release(&self, tag: String);
 }
 
-/// Starts and stops the Android foreground service (used by the Tauri commands).
 #[uniffi::export(with_foreign)]
 pub trait FfiServiceControl: Send + Sync {
     fn start_service(&self);
     fn stop_service(&self);
 }
 
-/// Receives the lines of [`admin_logs`]. `line` returns `false` to end the stream; `end`
-/// is called once, last, with the postcard `AdminResponse` that ended it (`Ok` or
-/// `Error`).
 #[uniffi::export(with_foreign)]
 pub trait FfiLineSink: Send + Sync {
     fn line(&self, line: String) -> bool;
     fn end(&self, response: Vec<u8>);
 }
 
-/// Hands the host's wake-lock events to the sink registered last. It remembers the locks
-/// held, so a sink registered after a lock was taken is told about it.
 #[derive(Default)]
 struct SinkSlot(Mutex<SinkSt>);
 
 #[derive(Default)]
 struct SinkSt {
     sink: Option<Arc<dyn FfiWakeLockSink>>,
-    /// The locks held and when each times out (`None`: never).
     held: BTreeMap<String, Option<Instant>>,
 }
 
-/// The timeout left until `deadline`, as `acquire` takes it: `u64::MAX` for none, at
-/// least 1 ms otherwise.
 fn remaining_ms(deadline: Option<Instant>, now: Instant) -> u64 {
     match deadline {
         None => u64::MAX,
@@ -167,8 +122,6 @@ fn remaining_ms(deadline: Option<Instant>, now: Instant) -> u64 {
 }
 
 impl SinkSlot {
-    /// Registers `sink`: the previous sink lets go of the locks held, the new one takes
-    /// them for the time they have left.
     fn set(&self, sink: Arc<dyn FfiWakeLockSink>) {
         let mut st = lock(&self.0);
         if let Some(old) = &st.sink {
@@ -210,7 +163,6 @@ impl WakeLockSink for SinkSlot {
     }
 }
 
-/// The daemon started by [`start`].
 struct Running {
     daemon: Arc<Daemon>,
     data_dir: PathBuf,
@@ -218,24 +170,14 @@ struct Running {
 
 struct Host {
     rt: tokio::runtime::Runtime,
-    /// Serialises [`start`] and [`stop`]; holds the daemon while it runs.
     daemon: tokio::sync::Mutex<Option<Running>>,
-    /// The running daemon, for the other calls (set once a start completed, cleared when
-    /// a stop begins). A wake holds a clone while it runs; [`stop`] waits for it.
     live: Mutex<Option<Arc<Daemon>>>,
-    /// The `stops` generation `live` was published under (read and written with the
-    /// `live` lock held): a different current generation means a stop has begun.
     live_stops: AtomicU64,
     last_error: Mutex<Option<String>>,
-    /// Bumped by every [`stop`]: a start asked for before a stop does not start after it,
-    /// and `admin_logs` streams end.
     stops: tokio::sync::watch::Sender<u64>,
-    /// The platform's last charging and screen report (applied to every daemon started).
-    /// Also serialises [`set_power_state`] and [`set_power_policy`].
     power: Mutex<Option<PlatformPower>>,
     sink: Arc<SinkSlot>,
     control: Mutex<Option<Arc<dyn FfiServiceControl>>>,
-    /// The global log subscriber's file writer, once installed (first start).
     log: Mutex<Option<LoggingGuard>>,
     #[cfg(feature = "test-hooks")]
     test: TestHooks,
@@ -289,7 +231,6 @@ fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-/// Logs a panic in `what` and records it as the last error. Returns the message.
 fn record_panic(what: &str, msg: &str) -> String {
     let msg = format!("{what} panicked: {msg}");
     error!("{msg}");
@@ -299,8 +240,6 @@ fn record_panic(what: &str, msg: &str) -> String {
     msg
 }
 
-/// Calls `make` with the host now (when the export is first polled), then runs the
-/// future it returns on the host's runtime. `Err` is a panic (or the runtime going away).
 async fn on_host<F, Fut, T>(make: F) -> Result<T, String>
 where
     F: FnOnce(&'static Host) -> Fut,
@@ -319,7 +258,6 @@ where
     }
 }
 
-/// Runs a synchronous export, turning a panic into `fallback(message)`.
 fn guarded<T>(what: &str, f: impl FnOnce() -> T, fallback: impl FnOnce(String) -> T) -> T {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(v) => v,
@@ -352,7 +290,6 @@ impl Host {
             .ok_or(FfiError::NotRunning)
     }
 
-    /// Installs the global log subscriber (`<data>/logs`, plus logcat on Android) once.
     fn init_logging(&self, dir: &Path, level: &str) {
         if cfg!(feature = "test-hooks") {
             return;
@@ -464,7 +401,6 @@ impl Host {
     }
 }
 
-/// Shuts `daemon` down once no wake holds it any more.
 async fn shutdown(mut daemon: Arc<Daemon>) {
     let mut waited = Duration::ZERO;
     loop {
@@ -544,7 +480,6 @@ impl From<FfiPowerPolicy> for PowerPolicy {
     }
 }
 
-/// A failed daemon start as Kotlin sees it.
 fn start_error(e: DaemonError) -> FfiError {
     match e {
         DaemonError::AlreadyRunning(_) => FfiError::AlreadyRunning {
@@ -571,12 +506,6 @@ fn encode(resp: &AdminResponse) -> Result<Vec<u8>, FfiError> {
     })
 }
 
-/// Starts the host on `data_dir`: reads `meshd.toml` and starts the daemon (no admin
-/// socket; periodic work driven by the platform; wake locks through the registered sink).
-/// Idempotent: while running (with the same directory) it returns the status; concurrent
-/// calls start one daemon. A [`stop`] called after this start was called wins: then this
-/// returns `Ok` with state `Stopped`. The power policy is the one in `meshd.toml`; the
-/// charging and screen state last reported by [`set_power_state`] is applied to it.
 #[uniffi::export]
 pub async fn start(data_dir: String) -> Result<FfiStatus, FfiError> {
     on_host(move |h| {
@@ -587,9 +516,6 @@ pub async fn start(data_dir: String) -> Result<FfiStatus, FfiError> {
     .unwrap_or_else(panicked("start"))
 }
 
-/// Shuts the daemon down and releases the data directory. No-op if stopped. It first
-/// waits for in-flight [`wake`] calls to end (each returns within about 10 s), then runs
-/// the daemon's shutdown (within 20 s): about 30 s in the worst case.
 #[uniffi::export]
 pub async fn stop() {
     let r = on_host(|h| {
@@ -607,7 +533,6 @@ pub fn status() -> FfiStatus {
     guarded("status", || host().status(), |msg| stopped(Some(msg)))
 }
 
-/// Catches up now (redial and sync), for at most 10 s. No-op while stopped.
 #[uniffi::export]
 pub async fn wake(reason: FfiWakeReason) {
     let r = on_host(move |h| {
@@ -624,7 +549,6 @@ pub async fn wake(reason: FfiWakeReason) {
     }
 }
 
-/// The device's network changed: rebind and redial. No-op while stopped.
 #[uniffi::export]
 pub fn network_changed() {
     guarded(
@@ -638,7 +562,6 @@ pub fn network_changed() {
     )
 }
 
-/// The platform's charging and screen state, as last reported.
 #[derive(Clone, Copy, Debug)]
 struct PlatformPower {
     charging: bool,
@@ -655,8 +578,6 @@ impl PlatformPower {
     }
 }
 
-/// Reports charging and screen state. It is kept for later starts and, while running,
-/// applied with the policy in force; it never changes the policy (nor `meshd.toml`).
 #[uniffi::export]
 pub fn set_power_state(charging: bool, screen_on: bool) {
     guarded(
@@ -678,8 +599,6 @@ pub fn set_power_state(charging: bool, screen_on: bool) {
     )
 }
 
-/// Changes the power policy of the running node and saves it to `meshd.toml` (the user
-/// picked a new one). `NotRunning` while stopped.
 #[uniffi::export]
 pub fn set_power_policy(policy: FfiPowerPolicy) -> Result<(), FfiError> {
     guarded(
@@ -699,14 +618,11 @@ pub fn set_power_policy(policy: FfiPowerPolicy) -> Result<(), FfiError> {
     )
 }
 
-/// Registers the wake-lock sink (before or after [`start`]); it replaces the previous one,
-/// which releases the locks held while the new one takes them.
 #[uniffi::export]
 pub fn set_wake_lock_sink(sink: Arc<dyn FfiWakeLockSink>) {
     guarded("set_wake_lock_sink", || host().sink.set(sink), drop)
 }
 
-/// Registers how to start and stop the foreground service (see [`service_control`]).
 #[uniffi::export]
 pub fn set_service_control(ctl: Arc<dyn FfiServiceControl>) {
     guarded(
@@ -716,15 +632,10 @@ pub fn set_service_control(ctl: Arc<dyn FfiServiceControl>) {
     )
 }
 
-/// The registered [`FfiServiceControl`], for the Tauri commands (not exported).
 pub fn service_control() -> Option<Arc<dyn FfiServiceControl>> {
     HOST.get().and_then(|h| lock(&h.control).clone())
 }
 
-/// The running daemon's admin interface, for the Tauri commands (not exported): `Some` only
-/// while the daemon is live and no stop has begun (the check of [`admin_logs`]). Use it on
-/// [`host_runtime`]: the daemon's requests may spawn tasks that must live on the host's
-/// runtime.
 pub fn in_process_admin() -> Option<InProcessAdmin> {
     catch_unwind(|| {
         let h = host();
@@ -739,14 +650,10 @@ pub fn in_process_admin() -> Option<InProcessAdmin> {
     .flatten()
 }
 
-/// The host's runtime, which runs the daemon (not exported).
 pub fn host_runtime() -> tokio::runtime::Handle {
     host().rt.handle().clone()
 }
 
-/// One admin request: postcard `AdminRequest` in, postcard `AdminResponse` out (which may
-/// be `AdminResponse::Error`). `DeployStatic`, `LogsTail` and `Probe` go through
-/// [`admin_deploy_static`] and [`admin_logs`].
 #[uniffi::export]
 pub async fn admin(request: Vec<u8>) -> Result<Vec<u8>, FfiError> {
     on_host(|h| {
@@ -761,8 +668,6 @@ pub async fn admin(request: Vec<u8>) -> Result<Vec<u8>, FfiError> {
     .unwrap_or_else(panicked("admin"))
 }
 
-/// Deploys a static site: `opts` is a postcard `DeployOpts`; returns a postcard
-/// `AdminResponse`.
 #[uniffi::export]
 pub async fn admin_deploy_static(
     name: String,
@@ -791,9 +696,6 @@ pub async fn admin_deploy_static(
     .unwrap_or_else(panicked("admin_deploy_static"))
 }
 
-/// Streams a line-streaming request (postcard `AdminRequest::LogsTail` or `Probe`) to
-/// `sink`, on the host's runtime; returns at once. `sink.end` gets the ending response,
-/// also when the request cannot start (not running, invalid bytes).
 #[uniffi::export]
 pub fn admin_logs(request: Vec<u8>, sink: Arc<dyn FfiLineSink>) {
     let end_with = |sink: &dyn FfiLineSink, resp: AdminResponse| {
@@ -861,20 +763,16 @@ pub fn admin_logs(request: Vec<u8>, sink: Arc<dyn FfiLineSink>) {
     let _ = catch_unwind(AssertUnwindSafe(|| end_with(&*sink, resp)));
 }
 
-/// Daemons started so far.
 #[cfg(feature = "test-hooks")]
 pub fn starts_for_test() -> u64 {
     host().test.starts.load(Ordering::SeqCst)
 }
 
-/// Makes the next start panic once its daemon is up.
 #[cfg(feature = "test-hooks")]
 pub fn panic_in_next_start_for_test() {
     host().test.panic_next.store(true, Ordering::SeqCst);
 }
 
-/// Makes the next start wait, once its daemon is up (holding the data lock), until
-/// [`resume_start_for_test`]; [`start_paused_for_test`] resolves when it waits.
 #[cfg(feature = "test-hooks")]
 pub fn pause_next_start_for_test() {
     host().test.pause_next.store(true, Ordering::SeqCst);
@@ -890,7 +788,6 @@ pub fn resume_start_for_test() {
     host().test.resume.notify_one();
 }
 
-/// Records why the platform setup failed (shown as [`FfiStatus::last_error`]).
 #[cfg(target_os = "android")]
 pub(crate) fn record_error(msg: String) {
     error!("{msg}");

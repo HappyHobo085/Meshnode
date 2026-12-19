@@ -18,8 +18,6 @@ use tokio::sync::watch;
 
 const T: Duration = Duration::from_secs(30);
 
-// ---------------------------------------------------------------- frames
-
 #[tokio::test]
 async fn frame_round_trip() {
     let (mut a, mut b) = tokio::io::duplex(4096);
@@ -68,8 +66,6 @@ async fn frame_truncated_is_io_error_and_garbage_is_proto() {
     assert!(matches!(r, Err(FrameError::Proto(_))));
 }
 
-// ---------------------------------------------------------------- gate
-
 fn key(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
@@ -86,7 +82,6 @@ fn cfg(dir: &std::path::Path) -> NodeConfig {
     c
 }
 
-/// Node 1 is the founder (always a member); node 2 is optionally added and optionally removed.
 fn snapshot(dir: &std::path::Path, add2: bool, remove2: bool) -> Arc<MembershipSnapshot> {
     let g = MeshGenesis {
         founder: id(1),
@@ -129,7 +124,6 @@ impl ProtocolHandler for Echo {
     }
 }
 
-/// Starts a gated echo server (node 1) and returns a connection from node 2 plus the keep-alive handles.
 async fn dial(snap: Arc<MembershipSnapshot>) -> (Connection, Router, iroh::Endpoint) {
     let d1 = tempfile::tempdir().unwrap();
     let d2 = tempfile::tempdir().unwrap();

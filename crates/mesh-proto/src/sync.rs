@@ -1,5 +1,3 @@
-//! Sync protocol messages.
-
 use crate::ids::{MeshId, NodeId};
 use crate::op::SignedOp;
 use serde::{Deserialize, Serialize};
@@ -21,22 +19,17 @@ impl VersionVector {
     }
 }
 
-/// Which namespaces a sync peer replicates.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Scope {
-    /// Everything (a full node).
     Full,
-    /// Only the listed namespaces.
     Partial(Vec<String>),
 }
 
 impl Scope {
-    /// The scope of a mesh client: only the `_mesh` namespace.
     pub fn client() -> Scope {
         Scope::Partial(vec!["_mesh".to_string()])
     }
 
-    /// Whether namespace `ns` is replicated under this scope.
     pub fn admits(&self, ns: &str) -> bool {
         match self {
             Scope::Full => true,
@@ -45,16 +38,10 @@ impl Scope {
     }
 }
 
-/// How recent a sync peer's data is, announced in `Hello` (spec §7, sub-spec 8a C1b).
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Freshness {
-    /// A full sync within the staleness window: a source a stale node may restore from.
     Fresh,
-    /// No full sync for longer than the staleness window (its last one at `since_ms`), or
-    /// re-bootstrapping. Never a restore source.
     Stale { since_ms: u64 },
-    /// Has never completed a full sync (a new store): nothing to restore from, and nothing
-    /// that could resurrect data either.
     Empty,
 }
 
@@ -64,7 +51,6 @@ pub enum SyncMsg {
         mesh: MeshId,
         vv: VersionVector,
         scope: Scope,
-        /// Whether the sender's data can be trusted as recent (spec §7, sub-spec 8a C1b).
         freshness: Freshness,
     },
     Ops {
@@ -75,16 +61,11 @@ pub enum SyncMsg {
         upto: u64,
     },
     Done,
-    /// The sender now holds `vv` (it only grows): raises the bound the receiver checks
-    /// `Covered` markers against, without starting a round. Sent in live mode before a
-    /// marker above what the sender's `Hello` announced.
     Advertise {
         vv: VersionVector,
     },
 }
 
-/// Splits ops into `SyncMsg::Ops` batches of at most 256 ops and 1 MiB (sum of encoded op sizes).
-/// A single op larger than 1 MiB still gets its own batch.
 pub fn batch_ops(ops: Vec<SignedOp>) -> Vec<SyncMsg> {
     let mut out = Vec::new();
     let mut cur: Vec<SignedOp> = Vec::new();

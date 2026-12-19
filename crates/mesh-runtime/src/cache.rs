@@ -1,6 +1,3 @@
-//! The compiled-code cache: `<dir>/<key>.cwasm` files holding serialized components, keyed
-//! by the module hash and the engine's compatibility hash.
-
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -11,12 +8,9 @@ use wasmtime::component::Component;
 
 use crate::CodeCache;
 
-/// How a cache hit is turned back into a component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Strategy {
-    /// `Component::deserialize_file`: the file is memory-mapped.
     Mmap,
-    /// Read the bytes, then `Component::deserialize`: never memory-mapped (Android).
     Read,
 }
 
@@ -45,7 +39,6 @@ impl Strategy {
 }
 
 pub(crate) struct Cache {
-    /// `None` when caching is off.
     store: Option<Store>,
     hits: AtomicU64,
     misses: AtomicU64,
@@ -54,12 +47,9 @@ pub(crate) struct Cache {
 struct Store {
     dir: PathBuf,
     strategy: Strategy,
-    /// Hex of the engine's compatibility hash: the second half of every key.
     engine_key: String,
 }
 
-/// Adapts `Hash` output to blake3: a fixed algorithm instead of `DefaultHasher`, whose
-/// output is not guaranteed stable across Rust releases.
 struct Blake3Hasher(blake3::Hasher);
 
 impl Hasher for Blake3Hasher {
@@ -100,10 +90,6 @@ impl Cache {
         )
     }
 
-    /// The component for `wasm`, from the cache when possible. Blocking: call from
-    /// `spawn_blocking`. `hash` must identify `wasm`; it is trusted, not checked.
-    /// Cache problems never fail the call: a bad entry is deleted and recompiled, and a
-    /// failed write is logged.
     pub(crate) fn load(
         &self,
         engine: &Engine,
@@ -144,8 +130,6 @@ impl Cache {
     }
 }
 
-/// Writes `bytes` to `path` via a temp file in the same directory: fsync, then rename
-/// (which replaces an existing file on Windows too).
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().expect("cache path has a directory");

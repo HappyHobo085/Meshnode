@@ -1,6 +1,3 @@
-//! What each command does: talk to the daemon (one connection per request, never held
-//! across a prompt), or run the local fallbacks.
-
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -16,9 +13,6 @@ use crate::cli::{Cli, Command, ConfigCmd, Deploy, LimitArgs, PlacementArgs, Serv
 use crate::output::{say, say_raw};
 use crate::{local, output};
 
-/// A failed command: the message for stderr and the process exit code (1 daemon-reported
-/// or other failure, 2 usage, 3 daemon not running, 4 data from an incompatible Meshnode
-/// version: the systemd unit does not restart on it).
 #[derive(Debug)]
 pub struct CliError {
     pub code: u8,
@@ -40,7 +34,6 @@ impl CliError {
         }
     }
 
-    /// `meshd run` refused data written by an incompatible version (spec 8b §5.2).
     pub fn incompatible(message: impl Into<String>) -> Self {
         CliError {
             code: 4,
@@ -70,7 +63,6 @@ fn error_answer(code: mesh_admin::ErrorCode, message: String) -> CliError {
     })
 }
 
-/// Printed when `declare-fresh` is not confirmed (sub-spec 8a ruling R6).
 const DECLARE_FRESH_RISK: &str = concat!(
     "declare-fresh marks this node as up to date without a sync with another host, so it ",
     "counts as a fresh copy again. The risk: deletions that other hosts already cleaned up ",
@@ -208,18 +200,13 @@ pub async fn run(cli: Cli) -> Result<(), CliError> {
     }
 }
 
-/// `meshd service …` (spec §6.4): no daemon involved; may wait for the service manager.
-/// `requested` is an explicitly chosen data directory: install uses it (else the OS
-/// default), uninstall checks it against the installed one.
 fn service(requested: Option<PathBuf>, cmd: ServiceCmd) -> Result<(), CliError> {
     use meshd::service;
     service_with(requested, cmd, service::package_marker().as_deref())
 }
 
-/// The refusal for `service install|uninstall` while a system package owns the service.
 const PACKAGE_MANAGED: &str = "Meshnode is installed by the system package; use your package manager (or the Windows installer) instead";
 
-/// [`service`] with the package marker's path given.
 fn service_with(
     requested: Option<PathBuf>,
     cmd: ServiceCmd,
@@ -293,7 +280,6 @@ fn service_with(
     Ok(())
 }
 
-/// The one line of `service status --json`.
 fn service_status_json(status: meshd::service::ServiceStatus, data_dir: Option<&Path>) -> String {
     use meshd::service::ServiceStatus;
     let status = match status {
@@ -316,8 +302,6 @@ fn service_status_json(status: meshd::service::ServiceStatus, data_dir: Option<&
     serde_json::to_string(&line).expect("serialisable")
 }
 
-
-/// No daemon answers and its last start was refused (`start-error.txt`): say why.
 fn not_running_reason(e: CliError, data: &Path) -> CliError {
     match meshd::paths::start_error(data) {
         Some(reason) if e.code == 3 => CliError {
@@ -332,8 +316,6 @@ async fn connect(data: &Path) -> Result<AdminClient, CliError> {
     Ok(AdminClient::connect(&endpoint_for(data)).await?)
 }
 
-/// One request on its own connection; an `Error` answer becomes a failure with the
-/// daemon's message.
 async fn call(data: &Path, req: AdminRequest) -> Result<AdminResponse, CliError> {
     let mut client = connect(data).await?;
     let resp = client.request(req).await?;
@@ -365,7 +347,6 @@ async fn services(data: &Path) -> Result<Vec<ServiceInfoView>, CliError> {
     }
 }
 
-/// `--json`: the view as JSON; otherwise its text form.
 fn print_view<T: Serialize + ?Sized>(json: bool, view: &T, text: impl FnOnce(&T) -> String) {
     if json {
         match serde_json::to_string_pretty(view) {
@@ -391,7 +372,6 @@ fn show_manifest(r: AdminResponse) -> Result<(), CliError> {
         r => Err(unexpected(&r)),
     }
 }
-
 
 async fn init(data: &Path, name: String, ticket: Option<String>) -> Result<(), CliError> {
     match AdminClient::connect(&endpoint_for(data)).await {
@@ -437,7 +417,6 @@ async fn reset_identity(data: &Path, yes: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Asks on the terminal; anything but y / yes (or no terminal input) is no.
 pub fn confirm(question: &str) -> bool {
     eprint!("{question} [y/N] ");
     let _ = io::stderr().flush();
@@ -447,7 +426,6 @@ pub fn confirm(question: &str) -> bool {
         _ => false,
     }
 }
-
 
 async fn invite(data: &Path, client: bool, ttl: u32) -> Result<(), CliError> {
     let role = if client { Role::Client } else { Role::Host };
@@ -470,8 +448,6 @@ async fn invite(data: &Path, client: bool, ttl: u32) -> Result<(), CliError> {
     Ok(())
 }
 
-
-/// The one member whose id (lowercase hex) starts with `prefix`.
 pub fn resolve_member(members: &[MemberInfoView], prefix: &str) -> Result<NodeId, String> {
     let p = prefix.trim().to_ascii_lowercase();
     if p.is_empty() {
@@ -520,7 +496,6 @@ fn limits_of(args: &LimitArgs, base: Limits) -> Limits {
         max_body_bytes: args.max_body.unwrap_or(base.max_body_bytes),
     }
 }
-
 
 async fn deploy(data: &Path, d: Deploy) -> Result<(), CliError> {
     match d {
@@ -581,9 +556,6 @@ fn show_deployed(r: AdminResponse) -> Result<(), CliError> {
     }
 }
 
-/// Walks `root` into upload entries: `/`-separated paths relative to it, sorted. Symbolic
-/// links (to files or directories) are not followed or uploaded; each is reported through
-/// `warn`.
 pub fn collect_files(
     root: &Path,
     warn: &mut dyn FnMut(String),
@@ -637,7 +609,6 @@ fn walk(
     Ok(())
 }
 
-
 async fn logs(data: &Path, lines: u32, follow: bool) -> Result<(), CliError> {
     let mut client = connect(data).await?;
     let stream = client.logs_tail(lines, follow);
@@ -658,7 +629,6 @@ async fn logs(data: &Path, lines: u32, follow: bool) -> Result<(), CliError> {
         }
     }
 }
-
 
 async fn probe(
     data: &Path,
@@ -754,9 +724,6 @@ mod tests {
         }
     }
 
-    /// The deploy command for the Aegis sync service (spec 7 §5.3; the service now lives in the
-    /// Aegis repo, `sync-server/wasm`) sets 64 MB, 30 s and 8 MiB; without the flags the timeout
-    /// is the daemon's 10 s default.
     #[test]
     fn deploy_wasm_limit_flags_set_the_documented_sync_limits() {
         use clap::Parser;

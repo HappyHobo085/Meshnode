@@ -21,7 +21,6 @@ tokio.workspace = true
 tracing.workspace = true
 
 [features]
-# Test-only helpers: injectable deployer timings, pausing the deployer, code cache stats.
 test-hooks = ["mesh-core/test-hooks", "mesh-runtime/test-hooks"]
 
 [dev-dependencies]

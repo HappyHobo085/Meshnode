@@ -1,7 +1,3 @@
-//! The serving side of `httpfwd` (spec §3.2): one request frame and one response frame per
-//! bidirectional stream, answered by [`Services::handle`], which serves locally only, so a
-//! forwarded request is never forwarded again.
-
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -20,48 +16,32 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tracing::{debug, warn};
 
-/// The request frame must arrive within this time, or the stream is reset.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-/// The peer must take the response frame within this time, or the stream is reset.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Streams served at once on one connection.
 const MAX_STREAMS: usize = 256;
-/// Stream reset code: the request frame was late, oversized or malformed.
 const BAD_REQUEST: VarInt = VarInt::from_u32(1);
-/// Stream reset code: the response cannot be framed within the `httpfwd` limits.
 const BAD_RESPONSE: VarInt = VarInt::from_u32(2);
 
 const NOT_REPLICATED: &str = "Service not yet replicated";
 
-/// The `httpfwd` protocol handler, registered through `NodeConfig::extra_protocols` (so
-/// only effective members reach it) before the node's [`Services`] exist; they are bound
-/// later through the [`HttpFwdSlot`]. Until then, and once they are dropped, every request
-/// is answered `503 Service not yet replicated`.
 #[derive(Clone)]
 pub struct HttpFwdHandler {
     slot: Arc<SlotInner>,
 }
 
-/// Binds the [`Services`] that an [`HttpFwdHandler`] serves with.
 #[derive(Clone)]
 pub struct HttpFwdSlot {
     slot: Arc<SlotInner>,
 }
 
-/// An inbound stream starting or finishing being served.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Activity {
-    /// A stream was accepted; it is read and answered from now on.
     Start,
-    /// That stream is done: its response was written, or it failed, was reset or timed out.
-    /// Every `Start` is followed by exactly one `End`.
     End,
 }
 
 type ActivityFn = Arc<dyn Fn(Activity) + Send + Sync>;
 
-/// Reports `Start` on creation and `End` on drop, so that every exit path of
-/// [`serve_stream`] is balanced.
 struct ActivityGuard(Option<ActivityFn>);
 
 impl ActivityGuard {
@@ -88,22 +68,14 @@ impl Drop for ActivityGuard {
 
 #[derive(Default)]
 struct SlotInner {
-    /// Weak: the handler lives in the node's router, and `Services` hold the node's
-    /// handle; a strong reference would keep both alive forever.
     services: OnceLock<Weak<Services>>,
-    /// Set by [`HttpFwdSlot::detach`]: new requests no longer reach the services.
     detached: AtomicBool,
-    /// Set by [`HttpFwdSlot::set_paused`]: new requests are answered like `detached` ones,
-    /// except `_ping`.
     paused: AtomicBool,
-    /// Called when inbound streams start and finish being served.
     activity: Mutex<Option<ActivityFn>>,
-    /// Requests answered (test hook).
     served: AtomicU64,
 }
 
 impl HttpFwdHandler {
-    /// A handler and the slot that later binds its services.
     #[allow(clippy::new_ret_no_self)]
     pub fn new() -> (HttpFwdHandler, HttpFwdSlot) {
         let slot = Arc::new(SlotInner::default());
@@ -112,35 +84,24 @@ impl HttpFwdHandler {
 }
 
 impl HttpFwdSlot {
-    /// Serves requests with `services` from now on. The slot keeps only a weak reference:
-    /// the caller owns `services`. Only the first call takes effect.
     pub fn attach(&self, services: &Arc<Services>) {
         if self.slot.services.set(Arc::downgrade(services)).is_err() {
             warn!("httpfwd handler already attached; ignoring");
         }
     }
 
-    /// Stops handing new requests to the services: they are answered `503 Service not yet
-    /// replicated` (which the forwarder retries elsewhere), so that only requests already
-    /// in flight still hold the services.
     pub fn detach(&self) {
         self.slot.detached.store(true, Ordering::SeqCst);
     }
 
-    /// While paused, new requests are answered `503 Service not yet replicated` (as after
-    /// [`detach`](Self::detach), but reversible); `_ping` is still answered.
     pub fn set_paused(&self, paused: bool) {
         self.slot.paused.store(paused, Ordering::SeqCst);
     }
 
-    /// Calls `f` with [`Activity::Start`] when an inbound stream begins being served and
-    /// [`Activity::End`] when it is done, whichever way. Replaces any earlier callback; it
-    /// runs on the serving task, so it must not block.
     pub fn set_activity(&self, f: Arc<dyn Fn(Activity) + Send + Sync>) {
         *self.slot.activity.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
     }
 
-    /// Requests this handler has answered, including the `503`s before attach.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn served(&self) -> u64 {
         self.slot.served.load(Ordering::SeqCst)
@@ -274,8 +235,6 @@ fn not_replicated() -> Response<Bytes> {
     resp
 }
 
-/// The request a frame describes, without hop-by-hop headers. Header names and values are
-/// checked as `http` checks them (no CR, LF or NUL).
 fn to_request(fr: ForwardRequest) -> Result<Request<Bytes>, FrameConvError> {
     let method = Method::from_bytes(fr.method.as_bytes()).map_err(|_| FrameConvError::Method)?;
     let mut req = Request::new(Bytes::from(fr.body));

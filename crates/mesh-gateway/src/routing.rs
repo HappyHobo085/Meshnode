@@ -1,22 +1,15 @@
-//! Host-based routing (spec §4.2).
-
 use mesh_proto::valid_service_name;
 
 const SUFFIX: &str = ".mesh.localhost";
 
-/// What a request's Host selects.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Service(String),
     Status,
-    /// Main port, unrecognised Host: `404`.
     Unknown,
-    /// Mapped port, foreign Host: `421`.
     Misdirected,
 }
 
-/// The Host lower-cased with its port removed (`[::1]:7777` gives `[::1]`); `None` if the
-/// port is not numeric or the bracketed form is malformed.
 pub(crate) fn normalize_host(raw: &str) -> Option<String> {
     let h = raw.trim().to_ascii_lowercase();
     if let Some(rest) = h.strip_prefix('[') {
@@ -42,7 +35,6 @@ fn is_local(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
-/// Routing on the main port. `host` is the raw Host value.
 pub(crate) fn route_main(host: &str) -> Target {
     let Some(host) = normalize_host(host) else {
         return Target::Unknown;
@@ -56,8 +48,6 @@ pub(crate) fn route_main(host: &str) -> Target {
     }
 }
 
-/// Routing on a port mapped to `service`: only the loopback names reach it, so a page on
-/// a domain that resolves to 127.0.0.1 cannot (DNS-rebinding protection).
 pub(crate) fn route_mapped(host: &str, service: &str) -> Target {
     match normalize_host(host) {
         Some(h) if is_local(&h) => Target::Service(service.to_string()),

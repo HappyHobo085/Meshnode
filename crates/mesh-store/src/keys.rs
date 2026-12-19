@@ -1,17 +1,3 @@
-//! Byte-key encoding for every table.
-//!
-//! | Table | Key bytes |
-//! |---|---|
-//! | `reg` | `ns ‖ 0x00 ‖ key ‖ 0x00 ‖ origin[32]` |
-//! | `set` | `ns ‖ 0x00 ‖ set ‖ 0x00 ‖ member ‖ origin[32]` (origin = the last 32 bytes) |
-//! | `ops`, `pending`, `superseded` | `origin[32] ‖ seq (u64 big-endian)` |
-//! | `vv`, `removed` | `origin[32]` |
-//! | `meta` | UTF-8 name |
-//!
-//! `ns`, `key` and `set` never contain `0x00` (enforced by `OpBody::validate`), so for
-//! `reg` the rows of one key are exactly the rows starting with `ns ‖ 0 ‖ key ‖ 0`, and
-//! their byte order matches the string order of keys.
-
 use crate::error::StoreError;
 use mesh_proto::NodeId;
 
@@ -41,7 +27,6 @@ fn origin_from(table: &'static str, b: &[u8]) -> Result<NodeId, StoreError> {
         .map_err(|_| bad_key(table, b))
 }
 
-/// `ns ‖ 0`: prefix of every `reg` / `set` row of a namespace.
 pub(crate) fn ns_prefix(ns: &str) -> Vec<u8> {
     let mut k = Vec::with_capacity(ns.len() + 1);
     k.extend_from_slice(ns.as_bytes());
@@ -49,7 +34,6 @@ pub(crate) fn ns_prefix(ns: &str) -> Vec<u8> {
     k
 }
 
-/// `ns ‖ 0 ‖ name ‖ 0`: prefix of every `reg` row of a key, or `set` row of a set.
 pub(crate) fn item_prefix(ns: &str, name: &str) -> Vec<u8> {
     let mut k = ns_prefix(ns);
     k.extend_from_slice(name.as_bytes());
@@ -63,11 +47,9 @@ pub(crate) fn reg_key(ns: &str, key: &str, origin: &NodeId) -> Vec<u8> {
     k
 }
 
-/// A decoded `reg` key, borrowing from the raw bytes.
 pub(crate) struct RegKey<'a> {
     pub ns: &'a [u8],
     pub key: &'a [u8],
-    /// `ns ‖ 0 ‖ key ‖ 0`: identical for all rows of one key.
     pub group: &'a [u8],
     pub origin: NodeId,
 }
@@ -105,10 +87,8 @@ pub(crate) fn set_key(ns: &str, set: &str, member: &[u8], origin: &NodeId) -> Ve
     k
 }
 
-/// A decoded `set` key, borrowing from the raw bytes.
 pub(crate) struct SetKey<'a> {
     pub ns: &'a [u8],
-    /// `ns ‖ 0 ‖ set ‖ 0`: identical for all rows of one set.
     pub group: &'a [u8],
     pub member: &'a [u8],
     pub origin: NodeId,
@@ -137,7 +117,6 @@ pub(crate) fn split_set_key(k: &[u8]) -> Result<SetKey<'_>, StoreError> {
     })
 }
 
-/// Key of `ops`, `pending` and `superseded`.
 pub(crate) fn op_key(origin: &NodeId, seq: u64) -> [u8; OP_KEY_LEN] {
     let mut k = [0u8; OP_KEY_LEN];
     k[..ORIGIN_LEN].copy_from_slice(&origin.0);
@@ -154,7 +133,6 @@ pub(crate) fn split_op_key(table: &'static str, k: &[u8]) -> Result<(NodeId, u64
     Ok((origin_from(table, o)?, u64::from_be_bytes(seq)))
 }
 
-/// Key of `vv` and `removed`.
 pub(crate) fn origin_key(origin: &NodeId) -> [u8; ORIGIN_LEN] {
     origin.0
 }
@@ -163,7 +141,6 @@ pub(crate) fn split_origin_key(table: &'static str, k: &[u8]) -> Result<NodeId, 
     origin_from(table, k)
 }
 
-/// Encodes a `u64` value (used by `meta` counters, `vv`, `removed`, `superseded`).
 pub(crate) fn u64_value(v: u64) -> [u8; 8] {
     v.to_be_bytes()
 }

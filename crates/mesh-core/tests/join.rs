@@ -1,5 +1,3 @@
-//! Invite tickets and the `join/1` protocol (spec §5).
-
 mod common;
 
 use std::path::Path;

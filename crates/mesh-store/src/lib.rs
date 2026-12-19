@@ -1,28 +1,3 @@
-//! Replicated key-value store for a Meshnode mesh, backed by one redb file.
-//!
-//! Registers are multi-origin last-writer-wins by `(order, hlc, origin)`; sets are
-//! add-only. See the sub-spec §5 for the full model.
-//!
-//! # Contracts for callers
-//!
-//! - **Blocking I/O.** Every [`Store`] method is synchronous; writing methods commit a
-//!   redb transaction and fsync before returning, and all of them may block on the
-//!   store's internal writer lock. On a tokio runtime, call them from
-//!   `tokio::task::spawn_blocking` (or a dedicated thread), never directly from an async
-//!   task.
-//! - **Acceptor.** [`Acceptor::judge`] runs inside the write transaction with the clock
-//!   mutex held: it reads only through its [`ReadView`] and never calls the `Store`.
-//! - **Change events are lossy.** [`Store::subscribe`] is a bounded broadcast channel; on
-//!   `Lagged`, rescan. `on_removal` and `retry_pending` are idempotent, so re-running
-//!   them after a missed event is safe.
-//! - **Full syncs.** Call [`Store::mark_full_sync`] after every completed two-way
-//!   exchange (including the catch-up after joining) with the peer's `vv[self]`.
-//! - **Covered markers.** Pass the sender's `Hello` `vv[origin]` as `advertised` to
-//!   [`Store::apply_covered`].
-//! - **Removal records are exempt from cutoffs.** Adds to the set [`CUTOFF_EXEMPT_SET`]
-//!   (`_mesh`/`removed`) are never retracted by `on_removal` nor ignored above a cutoff,
-//!   even when their issuer is removed; other ops are unaffected.
-
 mod apply;
 mod error;
 mod keys;
@@ -57,31 +32,19 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, RwLock};
 use tables::{META, meta};
 
-/// The replicated store. All methods take `&self`; writers are serialized internally.
-/// Every method blocks (and writing methods fsync): see the crate docs for using it
-/// from async code.
 pub struct Store<W: WallClock = SystemClock> {
     db: Database,
     mesh: MeshId,
     node: NodeId,
     key: SigningKey,
-    /// Held for the whole of every write transaction (local write, apply, retry), so seq
-    /// and HLC order agree and change events are published in commit order.
     clock: Mutex<Clock<W>>,
-    /// Change events, sent after each commit.
     events: tokio::sync::broadcast::Sender<Change>,
-    /// A second handle to the wall clock, for readers that must not wait on `clock`
-    /// (node-local entry TTLs).
     wall: W,
-    /// Namespaces this node replicates (sub-spec 8a §3); local writes outside it are
-    /// refused. In memory only, default `Full`: the node sets it from its role at open.
     scope: RwLock<Scope>,
-    /// Rows read by local-entry sweeps (test-hooks only).
     #[cfg(feature = "test-hooks")]
     local_scanned: std::sync::atomic::AtomicU64,
 }
 
-/// Reads a u64 `meta` row.
 pub(crate) fn meta_u64<T>(table: &T, name: &str) -> Result<Option<u64>, StoreError>
 where
     T: ReadableTable<&'static [u8], &'static [u8]>,
@@ -92,7 +55,6 @@ where
     }
 }
 
-/// Reads a u64 `meta` row that must exist.
 pub(crate) fn meta_u64_req<T>(table: &T, name: &str) -> Result<u64, StoreError>
 where
     T: ReadableTable<&'static [u8], &'static [u8]>,
@@ -101,12 +63,6 @@ where
 }
 
 impl<W: WallClock> Store<W> {
-    /// Opens (creating if new) the store at `path` for `mesh`, owned by `key`.
-    ///
-    /// Errors: `IncompatibleSchema` if the file was written under another schema version;
-    /// `WrongMesh` if the file belongs to another mesh; `Corrupt { table: "meta" }`
-    /// if it belongs to another node or its metadata is malformed; `Io` if the file is
-    /// already open (by this or another process) or cannot be opened.
     pub fn open(path: &Path, mesh: MeshId, key: SigningKey, wall: W) -> Result<Self, StoreError>
     where
         W: Clone,
@@ -184,20 +140,14 @@ impl<W: WallClock> Store<W> {
         self.mesh
     }
 
-    /// Sets the namespaces this node replicates. Not persisted: the node sets it from
-    /// its effective role after each open. Only local writes are checked against it
-    /// ([`StoreError::OutOfScope`]); remote ops are filtered by the sync session, and
-    /// node-local entries (`local_*`) are not replicated, so neither is affected.
     pub fn set_scope(&self, scope: Scope) {
         *self.scope.write().unwrap_or_else(|e| e.into_inner()) = scope;
     }
 
-    /// The scope set by [`Store::set_scope`] (`Full` until then).
     pub fn scope(&self) -> Scope {
         self.scope.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// `Err(OutOfScope)` unless the current scope admits `ns`.
     pub(crate) fn check_scope(&self, ns: &str) -> Result<(), StoreError> {
         if self
             .scope
@@ -211,11 +161,6 @@ impl<W: WallClock> Store<W> {
         }
     }
 
-    /// How far this node's HLC floor (the highest HLC it has issued or observed, persisted
-    /// across restarts) is ahead of its wall clock, if by more than `MAX_SKEW_MS`; `None`
-    /// otherwise. A `Some` means the wall clock was set back (or was far ahead earlier):
-    /// local writes keep working but carry HLCs ahead of real time, and peers defer them as
-    /// skewed until their clocks catch up. The UI should warn the user.
     pub fn clock_floor_ahead_ms(&self) -> Option<u64> {
         let clock = self.lock_clock();
         let floor = clock.last().ms();
@@ -223,9 +168,6 @@ impl<W: WallClock> Store<W> {
         (floor > wall.saturating_add(mesh_hlc::MAX_SKEW_MS)).then(|| floor - wall)
     }
 
-    /// Locks the clock; held for every write transaction (local writes, apply, retry).
-    /// A poisoned lock is recovered: the clock holds no invariant a panic could break
-    /// (it only ever moves forward).
     pub(crate) fn lock_clock(&self) -> MutexGuard<'_, Clock<W>> {
         self.clock.lock().unwrap_or_else(|e| e.into_inner())
     }

@@ -1,6 +1,5 @@
 include!("../../../crates/mesh-ui-tauri/src/commands_list.rs");
 
-/// This app's own commands, besides the shared ones.
 const ANDROID_COMMANDS: &[&str] = &[
     "node_running",
     "service_start",

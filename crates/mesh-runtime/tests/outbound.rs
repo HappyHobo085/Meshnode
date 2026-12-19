@@ -9,7 +9,6 @@ use mesh_runtime::{Loaded, MemKv, RequestCtx, Runtime, RuntimeConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// A minimal HTTP/1.1 responder: every request gets `200` with body `pong`.
 async fn responder() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

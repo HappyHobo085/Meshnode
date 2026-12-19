@@ -1,6 +1,3 @@
-//! The in-process transport: the same [`AdminBackend`] dispatch as the socket server
-//! (state gating, upload validation), called directly, with no socket involved.
-
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -12,18 +9,13 @@ use tokio::task::JoinHandle;
 use crate::proto::{AdminRequest, AdminResponse, DaemonState, DeployOpts, ErrorCode, FileMeta};
 use crate::server::{AdminBackend, Outcome, RequestIo, dispatch, needs_own_method};
 
-/// Lines buffered between the backend and the consumer of a stream.
 const LINE_BUFFER: usize = 64;
 
-/// A handle that calls an [`AdminBackend`] directly. Cheap to clone.
 #[derive(Clone)]
 pub struct InProcessAdmin {
     backend: Arc<dyn AdminBackend>,
 }
 
-/// `Outcome::Close` means the connection went away mid-request, so no reply is wanted. For
-/// the in-process transport that is only reachable in `logs_tail`, after the consumer
-/// dropped its stream; the response is then never read.
 fn into_response(outcome: Outcome) -> AdminResponse {
     match outcome {
         Outcome::Reply(r) | Outcome::ReplyAndClose(r) => r,
@@ -50,8 +42,6 @@ impl InProcessAdmin {
         self.backend.state()
     }
 
-    /// Answers one request (which may be `AdminResponse::Error`). `DeployStatic`,
-    /// `LogsTail` and `Probe` have their own methods.
     pub async fn request(&self, req: AdminRequest) -> AdminResponse {
         if needs_own_method(&req) {
             return AdminResponse::error(
@@ -62,8 +52,6 @@ impl InProcessAdmin {
         self.run(req, Vec::new()).await
     }
 
-    /// Deploys a static site from files held in memory. Upload limits and paths are
-    /// checked exactly as for the socket server.
     pub async fn deploy_static(
         &self,
         name: String,
@@ -79,10 +67,6 @@ impl InProcessAdmin {
         self.run(req, data).await
     }
 
-    /// Streams the lines of a line-streaming request (`LogsTail` and `Probe`) until the ending response: an `Ok` end yields nothing more,
-    /// an error end yields `Err(resp)`. The backend starts on the first poll; dropping the
-    /// stream ends the request: the backend sees its line sends fail (or `client_gone` resolve) and
-    /// finishes by itself, as when a socket client leaves.
     pub fn logs_tail(
         &self,
         req: AdminRequest,

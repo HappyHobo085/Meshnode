@@ -1,12 +1,5 @@
-//! systemd (spec §6.4): the binary in `/usr/local/bin/meshd`, a system user and group
-//! `meshnode` (the installing user, `$SUDO_USER` or pkexec's `$PKEXEC_UID`, joins the group,
-//! which opens the admin socket to them), and the unit `/etc/systemd/system/meshnode.service`.
-//!
-//! [`unit_file`] is pure and compiled everywhere; the installer is Linux-only.
-
 use std::path::{Path, PathBuf};
 
-/// The unit's text for the binary `binary` and the data directory `data`.
 pub fn unit_file(binary: &Path, data: &Path) -> String {
     let exec = [
         binary.display().to_string(),
@@ -39,8 +32,6 @@ pub fn unit_file(binary: &Path, data: &Path) -> String {
     )
 }
 
-/// One `ExecStart=` word: `%` specifiers and `$` variables escaped, double-quoted when it
-/// holds anything systemd would split or interpret.
 fn exec_arg(arg: &str) -> String {
     let escaped = arg.replace('%', "%%").replace('$', "$$");
     let needs_quotes = escaped.is_empty()
@@ -61,8 +52,6 @@ fn exec_arg(arg: &str) -> String {
     quoted
 }
 
-/// The data directory in a unit's `ExecStart=` (`… --data <dir>`), as [`unit_file`] wrote
-/// it; `None` when there is none.
 pub fn data_dir_from_unit(unit: &str) -> Option<PathBuf> {
     let exec = unit
         .lines()
@@ -72,8 +61,6 @@ pub fn data_dir_from_unit(unit: &str) -> Option<PathBuf> {
     words.get(i + 1).map(PathBuf::from)
 }
 
-/// Splits an `ExecStart=` value into words, undoing [`exec_arg`]: double or single quotes
-/// with backslash escapes, then `%%` and `$$`. `None` on an unterminated quote.
 fn exec_words(line: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut chars = line.chars().peekable();
@@ -100,8 +87,6 @@ fn exec_words(line: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
-/// A POSIX portable user name (`[a-z_][a-z0-9_-]*[$]?`, at most 32 bytes): what
-/// `$SUDO_USER` must be before it is passed to `usermod`.
 pub fn valid_user_name(name: &str) -> bool {
     let body = name.strip_suffix('$').unwrap_or(name);
     let mut bytes = body.bytes();
@@ -112,9 +97,6 @@ pub fn valid_user_name(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-/// The account that joins the `meshnode` group: `$SUDO_USER`, else the user `$PKEXEC_UID`
-/// names (resolved by `name_of`; pkexec is how the desktop app installs). `None` for root or
-/// when neither is set; an error, before anything changes, for a name unsafe for `usermod`.
 pub fn installing_user(
     sudo_user: Option<&str>,
     pkexec_uid: Option<&str>,
@@ -160,9 +142,7 @@ mod installer {
     use super::{data_dir_from_unit, installing_user, unit_file};
 
     const UNIT_PATH: &str = "/etc/systemd/system/meshnode.service";
-    /// Where the deb/rpm installs its unit.
     const PACKAGE_UNIT_PATH: &str = "/usr/lib/systemd/system/meshnode.service";
-    /// The data directory systemd creates through `StateDirectory=meshnode`.
     const STATE_DIRECTORY: &str = "/var/lib/meshnode";
 
     fn is_installed() -> bool {
@@ -173,7 +153,6 @@ mod installer {
         installed_from(&[Path::new(UNIT_PATH), Path::new(PACKAGE_UNIT_PATH)])
     }
 
-    /// The first of `units` that exists, read back.
     pub(in super::super) fn installed_from(units: &[&Path]) -> Result<Installed, ServiceError> {
         for unit in units {
             if let Some(text) = read_registration(unit)? {
@@ -216,7 +195,6 @@ mod installer {
         run("systemctl", &["enable", "--now", SERVICE_NAME])
     }
 
-    /// The name of the account `uid` (`getent passwd`), if there is one.
     fn user_name_of(uid: u32) -> Option<String> {
         let out = output("getent", &["passwd", &uid.to_string()]).ok()?;
         if !out.status.success() {
@@ -226,7 +204,6 @@ mod installer {
         line.split(':').next().map(str::to_owned)
     }
 
-    /// The system user `meshnode` with its own group (reusing a group of that name).
     fn ensure_account() -> Result<(), ServiceError> {
         if output("getent", &["passwd", SERVICE_NAME])?
             .status
@@ -318,7 +295,6 @@ mod tests {
         );
     }
 
-    /// The deb/rpm ship this committed unit (spec §3.2); it must stay what `unit_file` writes.
     #[test]
     fn committed_unit_matches_unit_file() {
         let committed = include_str!("../../../desktop/src-tauri/packaging/linux/meshnode.service");

@@ -37,7 +37,6 @@ export function running(over: Partial<StatusDto> = {}): StatusDto {
   };
 }
 
-/** A minimal QR as the Rust side renders it: one path, a viewBox, nothing else. */
 export const QR_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges"><path d="M4 4h7v1h-7zM12 4h1v1h-1z" fill="currentColor"/></svg>';
 

@@ -1,5 +1,3 @@
-//! Manifest operations and the KV adapter (spec §4, §7).
-
 mod common;
 
 use std::path::Path;

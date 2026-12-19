@@ -5,7 +5,6 @@
   import { MAX_OUTBOUND, validOutbound } from "../lib/service";
 
   interface Props {
-    /** The allowlist shown; changes come back through `onchange`. */
     value: string[];
     onchange: (list: string[]) => void;
   }

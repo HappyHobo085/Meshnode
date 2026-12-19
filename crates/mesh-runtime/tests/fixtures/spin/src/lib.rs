@@ -1,4 +1,3 @@
-//! Loops forever without yielding: the request can only end by being interrupted.
 use wstd::http::{Body, Error, Request, Response};
 
 #[wstd::http_server]

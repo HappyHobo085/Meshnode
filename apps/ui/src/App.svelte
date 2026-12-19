@@ -38,7 +38,6 @@
     { label: "Settings", icon: "settings", to: { name: "settings" }, match: ["settings"] },
   ];
 
-  /** Screens that take the whole window, without navigation. */
   const BARE: Route["name"][] = ["first-run", "no-daemon", "stopped"];
 
   let platform: Platform | null = $state(null);
@@ -65,10 +64,8 @@
       navigate({ name: "stopped" }, { replace: true });
     }
   });
-  /** The full-window screens explain the problem themselves; the banner would repeat it. */
   const showBanner = $derived($route.name !== "no-daemon" && $route.name !== "stopped");
 
-  /** One-time notice: the service answers, and a separate per-user node runs too. */
   let otherNode = $state(false);
 
   onMount(() => {

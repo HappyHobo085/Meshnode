@@ -8,14 +8,12 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 
-/** The restart alarm (after a swipe from recents) and the 15-minute wall-clock tick. */
 object Alarms {
   const val TICK_MS = 15 * 60 * 1000L
   private const val REQ_RESTART = 1
   private const val REQ_TICK = 2
   private const val TAG = "Meshnode"
 
-  /** Fires [RestartReceiver] after [delayMs]: exact when allowed, otherwise inexact. */
   fun scheduleRestart(context: Context, delayMs: Long) {
     val am = context.getSystemService(AlarmManager::class.java) ?: return
     val pi = broadcast(context, RestartReceiver::class.java, REQ_RESTART)
@@ -32,7 +30,6 @@ object Alarms {
     }
   }
 
-  /** Arms (or re-arms) the inexact 15-minute tick that fires [AlarmReceiver]. */
   fun scheduleTick(context: Context) {
     val am = context.getSystemService(AlarmManager::class.java) ?: return
     val pi = broadcast(context, AlarmReceiver::class.java, REQ_TICK)

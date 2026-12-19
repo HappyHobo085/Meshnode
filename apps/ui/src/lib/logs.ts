@@ -1,16 +1,12 @@
-/** Log levels, quietest first. */
 export const LEVELS = ["trace", "debug", "info", "warn", "error"] as const;
 export type Level = (typeof LEVELS)[number];
 
-/** The view keeps this many lines; older ones are dropped. */
 export const LOG_CAPACITY = 10_000;
-/** Lines of history asked for when the view opens (or resumes). */
 export const LOG_HISTORY = 1000;
 
 const TOKEN = /^\S*\s+(TRACE|DEBUG|INFO|WARN|ERROR)\b|^(TRACE|DEBUG|INFO|WARN|ERROR)\b/;
 const LOGFMT = /(?:^|\s)level=(trace|debug|info|warn|error)\b/i;
 
-/** The line's level token, or `null` for a line without one (a continuation line). */
 export function levelOf(line: string): Level | null {
   const m = TOKEN.exec(line);
   if (m) return (m[1] ?? m[2])!.toLowerCase() as Level;
@@ -23,7 +19,6 @@ export interface Piece {
   hit: boolean;
 }
 
-/** `text` split around case-insensitive matches of `query`, for highlighting. */
 export function splitMatches(text: string, query: string): Piece[] {
   if (!query) return [{ text, hit: false }];
   const hay = text.toLowerCase();

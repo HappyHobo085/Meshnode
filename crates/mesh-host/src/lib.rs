@@ -1,7 +1,3 @@
-//! `mesh-host`: the platform-neutral Meshnode host — data directory and `meshd.toml`,
-//! logging, and the [`Daemon`] that runs a node, its services, the localhost gateway and
-//! the admin API, plus the Android hooks (periodic wake, power policy).
-
 pub mod config;
 mod daemon;
 pub mod lock;

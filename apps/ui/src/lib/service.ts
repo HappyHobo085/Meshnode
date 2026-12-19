@@ -1,14 +1,12 @@
 import type { IconName } from "./design/Icon.svelte";
 import type { LimitsDto, MemberDto, PlacementDto, ServiceDto } from "./api";
 
-/** The daemon's defaults for a new service (mesh-proto `Limits::default`). */
 export const DEFAULT_LIMITS: LimitsDto = {
   memoryMb: 64,
   requestTimeoutMs: 10_000,
   maxBodyBytes: 8 * 1024 * 1024,
 };
 
-/** The daemon's bounds (mesh-proto `service.rs`). */
 export const LIMIT_BOUNDS = {
   memoryMb: [1, 1024],
   timeoutS: [0.1, 300],
@@ -19,24 +17,16 @@ export const MAX_PLACEMENT = 64;
 export const MAX_TAG = 32;
 export const MIB = 1024 * 1024;
 
-/** `[a-z0-9-]{1,32}`, as the daemon checks it. */
 export function validServiceName(name: string): boolean {
   return /^[a-z0-9-]{1,32}$/.test(name);
 }
 export const NAME_RULE = "Use 1 to 32 lowercase letters, digits and dashes";
 
-/**
- * A service name offered from a picked path: its last segment (a file loses its extension),
- * lowercased, with everything outside the daemon's alphabet turned into single dashes.
- * Android tree URIs are percent-encoded (`…/tree/primary%3ASites%2Fblog`), so decode first.
- */
 export function nameFromPath(path: string): string {
   let decoded = path;
   try {
     decoded = decodeURIComponent(path);
-  } catch {
-    // A path with a stray % stays as it is.
-  }
+  } catch {}
   const last =
     decoded
       .split(/[/\\:]/)
@@ -51,18 +41,14 @@ export function nameFromPath(path: string): string {
     .replace(/-+$/, "");
 }
 
-/** The last segment of a path or tree URI, for showing what was picked. */
 export function displayPath(path: string): string {
   let decoded = path;
   try {
     decoded = decodeURIComponent(path);
-  } catch {
-    // Shown as it is.
-  }
+  } catch {}
   return decoded.replace(/^content:\/\/[^/]+\/tree\//, "");
 }
 
-/** A `host:port` outbound entry the daemon accepts (non-empty host, a u16 port). */
 export function validOutbound(entry: string): boolean {
   const at = entry.lastIndexOf(":");
   if (at <= 0) return false;
@@ -71,7 +57,6 @@ export function validOutbound(entry: string): boolean {
   return !/\s/.test(host) && /^\d{1,5}$/.test(port) && Number(port) <= 65_535;
 }
 
-/** A host's accent hue from its id, as Rust derives it: first two bytes, mod 360. */
 export function hueOf(id: string): number {
   const n = parseInt(id.slice(0, 4), 16);
   return Number.isNaN(n) ? 172 : n % 360;
@@ -83,7 +68,6 @@ export interface HostView {
   hue: number;
 }
 
-/** The hosts running `s`, named and coloured from `members` (an unknown id by its prefix). */
 export function hostsOf(s: ServiceDto, members: MemberDto[]): HostView[] {
   const byId = new Map(members.map((m) => [m.id, m]));
   return s.placedHosts.map((id) => {
@@ -94,7 +78,6 @@ export function hostsOf(s: ServiceDto, members: MemberDto[]): HostView[] {
   });
 }
 
-/** "Desk", "Desk and Pixel", "Desk, Pixel and Server". */
 export function listNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -108,7 +91,6 @@ export function kindOf(kind: ServiceDto["kind"]): { label: string; icon: IconNam
 
 export type Tone = "ok" | "warn" | "danger" | "quiet";
 
-/** How the service is doing on this device, in words (with a tone for colour). */
 export function localState(s: ServiceDto): { text: string; tone: Tone; detail?: string } {
   switch (s.local.kind) {
     case "ready":
@@ -124,12 +106,10 @@ export function localState(s: ServiceDto): { text: string; tone: Tone; detail?: 
   }
 }
 
-/** Members that can run services: effective hosts. */
 export function hostMembers(members: MemberDto[]): MemberDto[] {
   return members.filter((m) => m.role === "host" && m.effective);
 }
 
-/** Which of `hosts` a placement selects (the daemon's rule, for a live preview). */
 export function selectedBy(p: PlacementDto, hosts: MemberDto[]): MemberDto[] {
   switch (p.kind) {
     case "allHosts":
@@ -141,7 +121,6 @@ export function selectedBy(p: PlacementDto, hosts: MemberDto[]): MemberDto[] {
   }
 }
 
-/** A placement that can be sent: tags or nodes need at least one entry. */
 export function placementReady(p: PlacementDto): boolean {
   if (p.kind === "tags") return p.tags.length > 0 && p.tags.length <= MAX_PLACEMENT;
   if (p.kind === "nodes") return p.ids.length > 0 && p.ids.length <= MAX_PLACEMENT;
@@ -156,7 +135,6 @@ export function samePlacement(a: PlacementDto, b: PlacementDto): boolean {
   return x.length === y.length && x.every((v, i) => v === y[i]);
 }
 
-/** A limit value for an input: no trailing zeros ("10", "2.5", "0.75"). */
 export function plain(n: number): string {
   return String(Math.round(n * 100) / 100);
 }

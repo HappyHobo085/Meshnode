@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import net.meshnode.app.RestartPolicy.Trigger
 
-/** `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`: start the service unless the user stopped it. */
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val trigger = when (intent.action) {

@@ -7,8 +7,6 @@ rust-version = "1.97"
 license = "AGPL-3.0-only"
 publish = false
 
-# Its own workspace (the root workspace excludes apps/desktop): the Tauri and webview
-# dependency tree stays out of the root builds.
 [workspace]
 
 [lib]
@@ -49,6 +47,5 @@ libc = "0.2"
 mesh-host = { path = "../../../crates/mesh-host", features = ["test-hooks"] }
 tempfile = "3"
 
-# Repeats the root workspace's patch (mesh-host's dependency tree is shared).
 [patch.crates-io]
 ndk-context = { path = "../../../patches/ndk-context" }

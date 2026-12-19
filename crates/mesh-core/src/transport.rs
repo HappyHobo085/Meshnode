@@ -1,5 +1,3 @@
-//! iroh endpoint construction, ALPNs, close codes, id/address conversion and the membership gate.
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +15,6 @@ use crate::membership::MembershipSnapshot;
 
 pub const ALPN_SYNC: &[u8] = b"meshnode/sync/1";
 pub const ALPN_JOIN: &[u8] = b"meshnode/join/1";
-/// The version probe (frozen, unversioned; see [`crate::version`]).
 pub use mesh_proto::ALPN_VERSION;
 
 pub const NOT_MEMBER: VarInt = VarInt::from_u32(1);
@@ -41,7 +38,6 @@ pub fn addr_from_bytes(b: &NodeAddrBytes) -> Result<EndpointAddr, ProtoError> {
     postcard::from_bytes(&b.0).map_err(|e| ProtoError::Decode(e.to_string()))
 }
 
-/// Binds the node's endpoint. The caller registers ALPNs through the `Router`.
 pub async fn build_endpoint(cfg: &NodeConfig, key: &SigningKey) -> Result<Endpoint, NodeError> {
     let iroh_err = |e: &dyn std::fmt::Display| NodeError::Iroh(e.to_string());
     let mut b = Endpoint::builder(presets::N0).secret_key(SecretKey::from_bytes(&key.to_bytes()));
@@ -62,18 +58,12 @@ pub async fn build_endpoint(cfg: &NodeConfig, key: &SigningKey) -> Result<Endpoi
     b.bind().await.map_err(|e| iroh_err(&e))
 }
 
-/// Peers a joiner admits and dials before its membership lists them: the inviter and the
-/// peers its join reply listed (spec §5.3 step 5). The joiner's store starts empty, so its
-/// snapshot knows only the founder; these peers are admitted until the first sync completes,
-/// after which the snapshot is complete and alone decides. Shared by the `sync/1` gate and
-/// the peer manager.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Provisional(Arc<Mutex<ProvisionalState>>);
 
 #[derive(Debug, Default)]
 struct ProvisionalState {
     ids: HashSet<NodeId>,
-    /// The first sync completed: nothing is admitted provisionally any more.
     over: bool,
 }
 
@@ -82,8 +72,6 @@ impl Provisional {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Admits `ids` until [`Provisional::end`]; returns false (and admits nothing) once it
-    /// has ended.
     pub fn add(&self, ids: &[NodeId]) -> bool {
         let mut st = self.lock();
         if !st.over {
@@ -96,7 +84,6 @@ impl Provisional {
         self.lock().ids.contains(id)
     }
 
-    /// The first sync completed: admits nothing more, for good.
     pub fn end(&self) {
         let mut st = self.lock();
         st.over = true;
@@ -104,8 +91,6 @@ impl Provisional {
     }
 }
 
-/// Connections of extra protocols, inbound and outbound. A connection whose peer stops
-/// being an effective member is closed with `REMOVED` (like the `sync/1` connections).
 #[derive(Debug)]
 pub(crate) struct ExtraConns {
     conns: Mutex<Vec<Connection>>,
@@ -120,7 +105,6 @@ impl ExtraConns {
         })
     }
 
-    /// Tracks `conn` and closes it at once if its peer is no longer effective.
     pub fn track(&self, conn: Connection) {
         self.conns
             .lock()
@@ -129,7 +113,6 @@ impl ExtraConns {
         self.sweep();
     }
 
-    /// Closes the connections of non-effective peers and forgets closed ones.
     pub fn sweep(&self) {
         let snap = self.membership.borrow().clone();
         let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
@@ -145,7 +128,6 @@ impl ExtraConns {
         });
     }
 
-    /// Sweeps on every membership change until `cancel` fires.
     pub async fn watch(self: Arc<Self>, cancel: tokio_util::sync::CancellationToken) {
         let mut rx = self.membership.clone();
         loop {
@@ -158,8 +140,6 @@ impl ExtraConns {
     }
 }
 
-/// Adapts a shared dyn handler (from `NodeConfig::extra_protocols`) so it can sit behind a
-/// [`Gate`]; accepted connections are tracked for removal.
 #[derive(Debug, Clone)]
 pub(crate) struct Extra {
     pub handler: Arc<dyn DynProtocolHandler>,
@@ -177,7 +157,6 @@ impl ProtocolHandler for Extra {
     }
 }
 
-/// Refuses connections from non-members and removed nodes before the inner handler sees them.
 #[derive(Debug)]
 pub struct Gate<H> {
     inner: H,
@@ -194,8 +173,6 @@ impl<H> Gate<H> {
         }
     }
 
-    /// Also admits the provisional peers of a joiner that are not members in its snapshot
-    /// yet (they are not known to be removed either: a removed member is still refused).
     pub(crate) fn with_provisional(mut self, p: Provisional) -> Self {
         self.provisional = Some(p);
         self

@@ -1,5 +1,3 @@
-//! One test per store rule.
-
 mod common;
 
 use common::{AcceptAll, MESH, MembersOnly, db_path, key, node, store};
@@ -297,11 +295,8 @@ fn store_is_send_sync() {
     assert_send_sync::<Store>();
 }
 
-// Remote apply (Task 4)
-
 const DAY_MS: u64 = 86_400_000;
 
-/// A `Set` op signed by test node `n`, built by hand (for equivocation / gaps).
 fn hand_op(n: u8, seq: u64, hlc_ms: u64, key_: &str, value: &[u8]) -> SignedOp {
     let body = OpBody {
         mesh: MESH,
@@ -668,7 +663,6 @@ fn publishing_without_subscribers_is_fine() {
     b.set("s", "j", b"w").unwrap();
 }
 
-/// Admits an origin only if `_mesh/members` contains it (read through the view).
 struct MembersFromStore;
 
 impl Acceptor for MembersFromStore {
@@ -695,8 +689,6 @@ fn acceptor_reads_the_store_inside_the_transaction() {
     assert_eq!(b.get("s", "k").unwrap(), Some(b"v".to_vec()));
 }
 
-/// Admits node 1 always; others only if listed by `view.set_members("_mesh", "members")`
-/// and `view.list_keys("_mesh", "open/")` holds `open/now`.
 struct ListingAcceptor;
 
 impl Acceptor for ListingAcceptor {
@@ -823,7 +815,6 @@ fn concurrent_writes_converge_in_any_order() {
     );
     assert!(b.get("s", "k").unwrap().is_some());
 }
-
 
 use mesh_proto::VersionVector;
 use mesh_store::SyncItem;
@@ -1061,10 +1052,8 @@ fn version_vector_includes_self_and_full_sync_mark_roundtrips() {
     assert_eq!(s.synced_self_seq().unwrap(), Some(1));
 }
 
-
 use mesh_store::{SETTLE_MS, STALE_MS, TOMBSTONE_TTL_MS};
 
-/// Feeds `items` (from `from.diff_since`) into `to`; `from`'s vector is the advertised one.
 fn feed(to: &Store<ManualClock>, from: &Store<ManualClock>, items: Vec<SyncItem>) {
     let advertised = from.version_vector().unwrap();
     for item in items {
@@ -1414,7 +1403,6 @@ fn purge_namespace_tombstones_live_keys() {
     assert!(s.purge_namespace("p").unwrap().is_empty());
 }
 
-/// Re-applies exported items (ops with `apply`, markers with `apply_covered`).
 fn reapply(to: &Store<ManualClock>, items: Vec<SyncItem>) {
     for item in items {
         match item {
@@ -1592,7 +1580,6 @@ fn ordered_tombstone_is_never_gcd() {
         b.get_entry("s", "k").unwrap()
     );
 }
-
 
 use mesh_store::RemovalReport;
 
@@ -1790,8 +1777,6 @@ fn removal_after_settle_cannot_restore_and_warns() {
     );
 }
 
-
-/// Everything readable about the keys / sets used by `apply_batch_equals_sequential_apply`.
 fn batch_dump(s: &Store<ManualClock>) -> impl PartialEq + std::fmt::Debug {
     let entries: Vec<_> = ["k", "j", "o", "x"]
         .iter()
@@ -1871,7 +1856,6 @@ fn apply_batch_equals_sequential_apply() {
     );
 }
 
-
 #[test]
 #[ignore]
 fn bench_apply_100k() {
@@ -1919,7 +1903,6 @@ fn rec(n: u8) -> Vec<u8> {
     node(n).0.to_vec()
 }
 
-/// Origin 1 writes 4 filler ops, then a removal record for node 3 (seq 5) and `n/k` (seq 6).
 fn exempt_ops(x: &Store<ManualClock>) -> Vec<SignedOp> {
     let mut ops: Vec<SignedOp> = (0..4)
         .map(|i| x.set("f", &format!("{i}"), b"f").unwrap())

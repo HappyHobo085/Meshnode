@@ -1,6 +1,3 @@
-//! Partial replication in the store (sub-spec 8a §3): scoped catch-up diffs and the
-//! refusal of out-of-scope local writes.
-
 mod common;
 
 use common::{AcceptAll, node, store};
@@ -14,7 +11,6 @@ fn setup() -> (tempfile::TempDir, ManualClock) {
     (tempfile::tempdir().unwrap(), ManualClock::new(T0))
 }
 
-/// Seqs of the ops in `items`, with covered markers as `(0, upto)`.
 fn shape(items: &[SyncItem]) -> Vec<(u64, u64)> {
     items
         .iter()
@@ -225,8 +221,6 @@ fn partial_store_accepts_mesh_write() {
     assert_eq!(a.next_seq().unwrap(), 6);
 }
 
-/// The store does not filter remote ops by scope: the sync session decides what a
-/// partial node asks for and receives. A remote op in another namespace still applies.
 #[test]
 fn remote_ops_unaffected_by_scope() {
     let (dir, clock) = setup();
@@ -242,8 +236,6 @@ fn remote_ops_unaffected_by_scope() {
     assert_eq!(b.version_vector().unwrap().get(&node(1)), 2);
 }
 
-/// Concatenates every page of a scoped diff, raising `theirs` from each page as a peer
-/// would (an op raises its seq, a marker its `upto`).
 fn page_through(
     s: &mesh_store::Store<ManualClock>,
     limit: usize,
@@ -272,7 +264,6 @@ fn page_through(
     }
 }
 
-/// The seqs of `origin` that `items` deliver as ops, and the highest seq they reach.
 fn reach(items: &[SyncItem], origin: mesh_proto::NodeId) -> (Vec<u64>, u64) {
     let mut ops = Vec::new();
     let mut top = 0;

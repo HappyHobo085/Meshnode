@@ -1,15 +1,3 @@
-//! The `sync/1` replication session (spec §6.3–§6.6): rounds plus live push over one
-//! bidirectional byte stream.
-//!
-//! One reader future and one writer future run joined by `tokio::select!`; the first to
-//! finish decides the [`SessionEnd`]. The reader never waits on the writer (it only updates
-//! the shared state and kicks the writer), so two sessions pushing large diffs at each
-//! other cannot deadlock on full pipes. Every outgoing frame is written by the writer.
-//!
-//! Wake-ups: the node must call `notify_one` on the session's `wake` after store changes
-//! and after clearing `serve_paused`; a stored permit guarantees no wake-up is lost while
-//! the writer is busy.
-
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -31,73 +19,39 @@ use crate::events::NodeEvent;
 use crate::frame::{FrameError, SYNC_MAX_FRAME, read_frame, write_frame};
 use crate::membership::{MEMBERS, MESH_NS, MeshAcceptor, is_removed, member_bytes, scope_of_role};
 
-/// Items per `diff_since` page.
 const PAGE: usize = 256;
 
-/// Per-peer numbers for `Node::members` (spec §6.6). `0` means unknown for the times.
 #[derive(Debug, Default)]
 pub struct PeerMetrics {
-    /// Set by the node from iroh's connection stats.
     pub rtt_ms: AtomicU64,
-    /// Wall time of the last message received.
     pub last_seen_ms: AtomicU64,
-    /// Σ over origins of `max(0, own_vv[o] − known[o])`.
     pub lag: AtomicU64,
     pub rounds_completed: AtomicU64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionCmd {
-    /// `sync_now()`: start a round unless one is already in progress.
     StartRound,
-    /// Writes these bytes to the stream as they are (length prefix included), between two
-    /// frames. Test hook for protocol-violation tests.
     #[cfg(any(test, feature = "test-hooks"))]
     RawFrame(Vec<u8>),
 }
 
 #[derive(Debug)]
 pub enum SessionEnd {
-    /// The stream ended or failed.
     Closed,
-    /// The peer broke the protocol; close with `PROTOCOL`.
     Protocol(String),
     Store(StoreError),
-    /// This store was reset (re-bootstrap) after our first `Hello` of this session, and the
-    /// peer is (or may be) Full: what it sends may be computed against our pre-reset
-    /// vector, and a `Covered` marker from it would jump the emptied store's vector over ops
-    /// it never received (ruling R10). Redialed at once (`backoff_min`), so every session
-    /// of the new epoch starts from a `Hello` the peer has seen.
     Reset,
-    /// The store is stale, or a role upgrade is due (sub-spec 8a §3), and a Fresh Full peer
-    /// announced itself: the node re-bootstraps from it (spec §7, sub-spec 8a rulings C1c
-    /// and R8). Nothing was served to that peer, and serving is already paused.
     Stale,
 }
 
-/// Completed pulls from Full peers, per re-bootstrap epoch (sub-spec 8a ruling I2).
-///
-/// A re-bootstrap calls [`FullPulls::begin_epoch`] when it resets the store; a session
-/// records, with each `Hello` it sends, the epoch current then, and when a Full peer
-/// answers that `Hello` with `Done` (it sent everything it holds beyond our vector) the
-/// session reports that epoch. A re-bootstrap completes only once a pull of its own epoch
-/// was reported: everything a Full peer had, against a `Hello` sent after the reset.
-///
-/// It also carries the scope the current re-bootstrap rebuilds with: a role upgrade
-/// (sub-spec 8a §3) rebuilds a Partial store as Full, so from its reset on every `Hello`
-/// announces `Full` while the store's own scope flips only once the rebuild is done.
 #[derive(Debug, Default)]
 pub struct FullPulls {
     epoch: AtomicU64,
     pulled: AtomicU64,
     rebuild_full: AtomicBool,
-    /// A re-bootstrap reset the store (`begin_epoch`) and has not finished yet.
     rebuilding: AtomicBool,
-    /// Held (inside a store call) while a session decides on a reset and pauses serving,
-    /// and while the owner declares the store fresh, so the two never interleave.
     decide: Mutex<()>,
-    /// Test hook: while set, a completed round waits right before its `record_round` store
-    /// call (`held` counts the rounds that reached that point).
     #[cfg(any(test, feature = "test-hooks"))]
     hold_record: AtomicBool,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -105,29 +59,23 @@ pub struct FullPulls {
 }
 
 impl FullPulls {
-    /// See the `decide` field. Blocking; held only inside a store call.
     pub(crate) fn decide(&self) -> MutexGuard<'_, ()> {
         self.decide.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Sets whether the re-bootstrap in progress rebuilds the store as Full (a role
-    /// upgrade); `Hello`s announce `Full` while it is set.
     pub fn set_rebuild_full(&self, on: bool) {
         self.rebuild_full.store(on, Ordering::SeqCst);
     }
 
-    /// See [`FullPulls::set_rebuild_full`].
     pub fn rebuild_full(&self) -> bool {
         self.rebuild_full.load(Ordering::SeqCst)
     }
 
-    /// Test hook: while `on`, completed rounds wait right before recording themselves.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn hold_record_round(&self, on: bool) {
         self.hold_record.store(on, Ordering::SeqCst);
     }
 
-    /// Test hook: rounds that reached the [`FullPulls::hold_record_round`] point.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn record_rounds_held(&self) -> u64 {
         self.held.load(Ordering::SeqCst)
@@ -144,13 +92,11 @@ impl FullPulls {
         }
     }
 
-    /// Starts a new epoch (the store was just reset) and returns it.
     pub fn begin_epoch(&self) -> u64 {
         self.rebuilding.store(true, Ordering::SeqCst);
         self.epoch.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    /// The re-bootstrap that began the current epoch is done (or abandoned).
     pub(crate) fn end_rebuild(&self) {
         self.rebuilding.store(false, Ordering::SeqCst);
     }
@@ -163,7 +109,6 @@ impl FullPulls {
         self.pulled.fetch_max(epoch, Ordering::SeqCst);
     }
 
-    /// Whether a Full peer's `Done` answered a `Hello` sent in `epoch` (or later).
     pub fn reached(&self, epoch: u64) -> bool {
         self.pulled.load(Ordering::SeqCst) >= epoch
     }
@@ -182,12 +127,10 @@ pub struct SessionCtx {
     pub(crate) metrics: Arc<PeerMetrics>,
     pub(crate) serve_paused: Arc<AtomicBool>,
     pub(crate) signout: Arc<crate::peers::SignOut>,
-    /// Told of every message read (the node's incoming-traffic catch-up).
     pub(crate) incoming: Option<crate::peers::IncomingHook>,
     pub(crate) pulls: Arc<FullPulls>,
 }
 
-/// The other ends of a test session's channels.
 #[cfg(any(test, feature = "test-hooks"))]
 pub struct TestHandles {
     pub cmds: mpsc::Sender<SessionCmd>,
@@ -195,7 +138,6 @@ pub struct TestHandles {
     pub wake: Arc<Notify>,
     pub metrics: Arc<PeerMetrics>,
     pub serve_paused: Arc<AtomicBool>,
-    /// The session's re-bootstrap epochs (`begin_epoch` simulates a reset).
     pub pulls: Arc<FullPulls>,
 }
 
@@ -241,28 +183,19 @@ impl SessionCtx {
     }
 }
 
-/// Flags of the current round (spec §6.3).
 #[derive(Debug, Default)]
 struct Round {
-    /// Our `Hello` must go out (a start, or the reply to the peer's).
     hello_due: bool,
-    /// We started this round and the peer's `Hello` has not arrived yet: the next `Hello`
-    /// received is the reply (or a crossing start) and is not answered. At most one of
-    /// our starts is ever unanswered, so a received `Hello` is never mistaken for a start
-    /// and two sides cannot bounce `Hello`s at each other.
     awaiting_reply: bool,
     hello_sent: bool,
     hello_received: bool,
     done_sent: bool,
     done_received: bool,
-    /// The [`FullPulls`] epoch when our `Hello` of this round went out.
     hello_epoch: u64,
-    /// When the round began (our start or the peer's `Hello`); `None` when idle.
     began: Option<Instant>,
 }
 
 impl Round {
-    /// A fresh round that this side starts.
     fn start() -> Round {
         Round {
             hello_due: true,
@@ -283,46 +216,26 @@ impl Round {
 
 #[derive(Debug, Default)]
 struct State {
-    /// The vv from the peer's latest `Hello`, raised by its `Advertise`s.
     advertised: VersionVector,
-    /// What we last announced we hold (our `Hello`, then our `Advertise`s): the bound the
-    /// peer checks our `Covered` markers against.
     told: VersionVector,
-    /// The [`FullPulls`] epoch when our latest `Hello` went out: the peer's picture of us
-    /// (its `known`) dates from it.
     told_epoch: u64,
-    /// Our latest `Hello` went out while serving was paused (it announced `Stale`).
     told_paused: bool,
-    /// The [`FullPulls`] epoch of our first `Hello` in this session (`None` before it):
-    /// once the epoch moves past it, the session spans a reset ([`SessionEnd::Reset`]).
     first_hello_epoch: Option<u64>,
-    /// What we believe the peer holds.
     known: VersionVector,
-    /// Bumped on every `Hello` received (it resets `known`).
     hello_gen: u64,
-    /// Live mode is on once the peer's first `Hello` arrived.
     live: bool,
-    /// The scope from the peer's latest `Hello` (`None` before the first). Decides what
-    /// we serve it and whether its `Covered` markers count (sub-spec 8a §3).
     peer_scope: Option<Scope>,
-    /// The freshness from the peer's latest `Hello`.
     peer_freshness: Option<Freshness>,
-    /// The oldest `since_ms` of a Stale peer whose ops this store applied since the last
-    /// completed round (sub-spec 8a C1e): recorded as a taint when the round completes.
     stale_applied: Option<u64>,
     round: Round,
 }
 
 impl State {
-    /// The peer announced a Partial scope: its `Covered` markers may mean "filtered",
-    /// and its `vv[me]` does not prove it holds our ops.
     fn peer_partial(&self) -> bool {
         matches!(self.peer_scope, Some(Scope::Partial(_)))
     }
 }
 
-/// This store's freshness for its `Hello` (sub-spec 8a C1b): re-bootstrapping (`paused`)
-/// counts as stale, never as a source.
 fn own_freshness(s: &crate::db::CoreStore, paused: bool) -> Result<Freshness, StoreError> {
     let last = s.last_full_sync_ms()?;
     Ok(match last {
@@ -335,14 +248,10 @@ fn own_freshness(s: &crate::db::CoreStore, paused: bool) -> Result<Freshness, St
     })
 }
 
-/// Why a round start was requested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Start {
-    /// Session entry or `sync_now()`: only when no round is in progress.
     Requested,
-    /// The `sync_interval` tick: also replaces a round in progress for longer than that.
     Tick,
-    /// A message after `silence` (spec §6.3): replaces any round in progress.
     Silence,
 }
 
@@ -352,23 +261,6 @@ fn raise(vv: &mut VersionVector, origin: NodeId, seq: u64) {
     }
 }
 
-/// What a completed round records (spec §7 with sub-spec 8a C1c), by the freshness the
-/// peer announced in its `Hello`:
-/// - **Fresh:** refreshes this node's last-full-sync time. With a Full peer that is
-///   `mark_full_sync` (it also advances `synced_self_seq` to the peer's `vv[me]`); with a
-///   Partial peer the time only (its vector moves past what it filtered out), and only
-///   to keep an existing, non-stale time current (rulings C1d, C1e): a client never
-///   rescues a stale node (its data could bring back deletions the host the client is
-///   fresh through has GC'd) and never makes an Empty one Fresh (it holds only `_mesh`
-///   from the client). So only the founder or a Fresh Full peer makes a host Fresh, and a
-///   stale node turns Fresh only by resetting from a Fresh Full peer.
-/// - **Stale:** refreshes nothing; a store that never synced inherits the peer's
-///   staleness ([`mesh_store::Store::inherit_full_sync`], clamped).
-/// - **Empty** (or unknown): nothing. Two Empty stores stay Empty.
-///
-/// Then, if this store applied ops from a Stale peer since the last completed round
-/// (`stale_applied`, the oldest such `since_ms`), its time is lowered to that (clamped),
-/// even if it had one (ruling C1e): it holds stale data now.
 fn record_round(
     s: &crate::db::CoreStore,
     synced: u64,
@@ -406,15 +298,12 @@ fn store_end(e: NodeError) -> SessionEnd {
     }
 }
 
-/// Everything but the command receiver, shared by the reader and the writer.
 struct Session {
     ctx: Parts,
     st: Mutex<State>,
-    /// Reader → writer: something to send.
     kick: Notify,
 }
 
-/// [`SessionCtx`] without the command receiver (the writer owns that).
 struct Parts {
     store: StoreHandle,
     acc: Arc<MeshAcceptor>,
@@ -431,8 +320,6 @@ struct Parts {
     pulls: Arc<FullPulls>,
 }
 
-/// Runs one session until the stream closes or an error ends it. The dialer starts a
-/// round on entry and every `sync_interval`.
 pub async fn run_session<R, W>(ctx: SessionCtx, r: R, w: W, dialer: bool) -> SessionEnd
 where
     R: AsyncRead + Unpin + Send,
@@ -488,9 +375,6 @@ impl Session {
         self.ctx.serve_paused.load(Ordering::SeqCst)
     }
 
-    /// Starts a round now if `why` allows it against the current round (decided at once,
-    /// so a Hello read right after cannot be overtaken by a stale request); the writer
-    /// sends the `Hello`.
     fn request_start(&self, why: Start) {
         let started = {
             let mut st = self.lock();
@@ -525,8 +409,6 @@ impl Session {
         Ok(())
     }
 
-    /// Completes the round if both `Done`s have crossed: `mark_full_sync` with the peer's
-    /// confirmed `vv[me]` (not with a Partial peer), count it and emit `RoundComplete`.
     async fn maybe_complete(&self) -> Result<(), SessionEnd> {
         let (synced, partial, peer_fresh, stale_applied, hello_epoch) = {
             let mut st = self.lock();
@@ -567,8 +449,6 @@ impl Session {
             .send(NodeEvent::RoundComplete(self.ctx.peer));
         Ok(())
     }
-
-    // ------------------------------------------------------------ reader
 
     async fn read_loop<R: AsyncRead + Unpin>(&self, mut r: R) -> SessionEnd {
         let silence_ms = u64::try_from(self.ctx.timings.silence.as_millis()).unwrap_or(u64::MAX);
@@ -698,13 +578,6 @@ impl Session {
         }
     }
 
-    /// Ruling R10: ends a session that spans a reset of this store, i.e. our first `Hello`
-    /// of it went out before the current epoch, unless the peer announced a Partial scope
-    /// (its markers are ignored, it earns no pull credit, and its ops wait in `pending` as
-    /// usual). Checked before every message read and every writer pass; the reset's
-    /// `start_round_all` wakes every writer, so no such session outlives the reset by more
-    /// than a wake-up, and none applies anything of the peer's after it (the `Covered` apply
-    /// also re-checks under `decide`).
     fn check_spans_reset(&self) -> Result<(), SessionEnd> {
         let st = self.lock();
         let spans = st
@@ -721,24 +594,6 @@ impl Session {
         Ok(())
     }
 
-    /// Spec §7 with sub-spec 8a ruling C1c, on each `Hello`: if this store is stale and the
-    /// peer is a **Fresh Full** peer, the session ends with [`SessionEnd::Stale`] before
-    /// anything is served to it, and the node re-bootstraps from it. Staleness never blocks
-    /// syncing otherwise: stale, Empty and Partial peers are synced with as usual.
-    ///
-    /// The same holds for a role upgrade (sub-spec 8a §3, ruling R8): a Partial store whose
-    /// node is listed as a host resets only once a Fresh Full peer is there to rebuild from
-    /// (not while a re-bootstrap already runs). Until then it stays a working client.
-    ///
-    /// Nothing is decided while the store is being rebuilt (reset done, run not finished;
-    /// ruling R9): its rebuild needs exactly these Fresh Full peers, so even a stale time in
-    /// the store being rebuilt never turns them away. Before the reset (serving paused, the
-    /// reset decided but not done) a Fresh Full peer still ends the session as before, so
-    /// it restarts with a fresh `Hello` once the store is reset.
-    ///
-    /// The decision and the pause it implies are taken under [`FullPulls::decide`], so an
-    /// owner's `declare_fresh` either comes first (the store is fresh: no reset) or sees
-    /// serving paused and is refused.
     async fn check_stale(&self, peer_scope: &Scope, peer: Freshness) -> Result<(), SessionEnd> {
         if matches!(peer_scope, Scope::Partial(_)) || peer != Freshness::Fresh {
             return Ok(());
@@ -770,16 +625,11 @@ impl Session {
         Ok(())
     }
 
-    /// The peer's scope and freshness from its latest `Hello`.
     fn peer_view(&self) -> (Option<Scope>, Option<Freshness>) {
         let st = self.lock();
         (st.peer_scope.clone(), st.peer_freshness)
     }
 
-    /// While this node re-bootstraps (serving paused) it rebuilds only from Fresh Full peers
-    /// (and `_mesh` from clients): a session with any other Full peer ends before anything
-    /// of it is applied, and is redialed later. So a rebuilt store holds no data from a
-    /// stale source, and comes back Fresh (sub-spec 8a C1c/C1d).
     fn check_rebuild_source(
         &self,
         peer_scope: Option<&Scope>,
@@ -798,15 +648,6 @@ impl Session {
         Err(SessionEnd::Closed)
     }
 
-    /// Refuses a peer whose announced scope contradicts its role in `_mesh` (host ⇔
-    /// `Full`, client ⇔ `Scope::client()`), like an unknown member. A peer with no role
-    /// yet (a provisional peer during a join) is taken at its word: serving it scoped and
-    /// ignoring its markers is always safe, and `Full` is today's treatment.
-    ///
-    /// A peer listed both as a client and as a host is a client re-invited as a host
-    /// (sub-spec 8a §3 role upgrade): until it learns that and rebuilds as Full it still
-    /// announces Partial, and it must be served (scoped) to learn it at all; so for it
-    /// either scope is accepted. A node listed only as a host must announce Full.
     async fn check_scope(&self, scope: &Scope) -> Result<(), SessionEnd> {
         let (acc, peer) = (self.ctx.acc.clone(), self.ctx.peer);
         let (role, upgrading) = self
@@ -879,8 +720,6 @@ impl Session {
         self.update_lag().await
     }
 
-    // ------------------------------------------------------------ writer
-
     async fn write_loop<W: AsyncWrite + Unpin>(
         &self,
         mut w: W,
@@ -929,10 +768,6 @@ impl Session {
         })
     }
 
-    /// Whether a start for `why` may replace `round`. Never while one of our Hellos is
-    /// unanswered or a reply is about to go out: the Hello coming back (or going out)
-    /// already exchanges fresh vectors, and a second one in flight would be answered as a
-    /// new round.
     fn may_start(&self, round: &Round, why: Start) -> bool {
         if round.awaiting_reply || round.hello_due {
             return false;
@@ -949,7 +784,6 @@ impl Session {
         }
     }
 
-    /// Sends whatever is due: a `Hello`, the diff, and `Done`.
     async fn write_pending<W: AsyncWrite + Unpin>(&self, w: &mut W) -> Result<(), SessionEnd> {
         self.check_spans_reset()?;
         let send_hello = {
@@ -1036,10 +870,6 @@ impl Session {
         Ok(())
     }
 
-    /// Streams `diff_since_scoped(known, peer scope)` page by page until a page is empty,
-    /// raising `known` for every item sent. A Partial peer gets only what its scope
-    /// admits; the rest of each origin goes as `Covered` markers. Returns the `hello_gen`
-    /// the empty page was computed under, or `None` if serving was paused meanwhile.
     async fn flush<W: AsyncWrite + Unpin>(&self, w: &mut W) -> Result<Option<u64>, SessionEnd> {
         loop {
             if self.paused() {

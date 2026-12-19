@@ -111,7 +111,6 @@ it("services_folds_many_hosts_behind_a_count", () => {
   expect(row).toHaveTextContent("+3");
 });
 
-/** Opens Deploy over the list and starts "blog"; the upload stays pending. */
 async function startBlogFromTheList() {
   api.desktop.pickFolder.mockResolvedValue("C:/Sites/blog");
   const done: { finish: (s: unknown) => void; fail: (e: unknown) => void } = {

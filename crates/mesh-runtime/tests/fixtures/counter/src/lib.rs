@@ -1,5 +1,3 @@
-//! Exercises every `meshnode:kv/store` call through HTTP routes. Values come from the
-//! query string (`v`, `m`, ...) or, for `/set`, from the request body when it is not empty.
 use wstd::http::{Body, Error, Request, Response, StatusCode};
 
 wit_bindgen::generate!({

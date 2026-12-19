@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { percentile, summarize } from "./probe";
 
 it("percentile_nearest_rank_cases", () => {
-  const tens = Array.from({ length: 20 }, (_, i) => (i + 1) * 10); // 10..200
+  const tens = Array.from({ length: 20 }, (_, i) => (i + 1) * 10);
   expect(percentile(tens, 50)).toBe(100);
   expect(percentile(tens, 95)).toBe(190);
   expect(percentile(tens, 100)).toBe(200);

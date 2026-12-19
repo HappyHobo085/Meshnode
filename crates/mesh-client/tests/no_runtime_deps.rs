@@ -1,7 +1,3 @@
-//! `mesh-client` is what apps link: it must not pull in the WASM runtime, the services
-//! crate, the gateway, or the HTTP server stack (sub-spec 8a §1.1 criterion 4). Dev-dependencies
-//! (the in-process test hosts) are not part of what apps link, hence `-e normal`.
-
 use std::process::Command;
 
 fn tree(extra: &[&str]) -> String {

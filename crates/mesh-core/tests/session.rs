@@ -1,6 +1,3 @@
-//! The `sync/1` session (spec §6.3–§6.6) over in-memory pipes: two `CoreStore`s joined by
-//! `tokio::io::duplex`, or one real session driven by raw frames.
-
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,7 +19,6 @@ use tokio::time::timeout;
 const T: Duration = Duration::from_secs(30);
 const PIPE: usize = 64 * 1024;
 const DAY_MS: u64 = 86_400_000;
-/// How long a session must stay silent to count as quiescent.
 const QUIET: Duration = Duration::from_millis(500);
 
 fn key(n: u8) -> SigningKey {
@@ -44,7 +40,6 @@ fn acc() -> Arc<MeshAcceptor> {
     Arc::new(MeshAcceptor::new(genesis()))
 }
 
-/// Rounds only when a test asks for one.
 fn quiet() -> Timings {
     let hour = Duration::from_secs(3600);
     Timings {
@@ -76,8 +71,6 @@ fn open(dir: &std::path::Path, n: u8, file: &str) -> TestNode {
     }
 }
 
-/// Founder (node 1) and a second member (node 2). The founder's first two own ops add both
-/// to `members`, so `own_a` counts them.
 fn pair_nodes(dir: &std::path::Path, own_a: u64, own_b: u64) -> (TestNode, TestNode) {
     let a = open(dir, 1, "a.redb");
     let b = open(dir, 2, "b.redb");
@@ -115,7 +108,6 @@ where
 
 type Log = Arc<Mutex<Vec<SyncMsg>>>;
 
-/// Forwards frames from `r` to `w`, recording each; ends (dropping `w`) at EOF or error.
 fn tap(mut r: DuplexStream, mut w: DuplexStream, log: Log) -> JoinHandle<()> {
     tokio::spawn(async move {
         while let Ok(Some(m)) = read_frame::<_, SyncMsg>(&mut r, SYNC_MAX_FRAME).await {
@@ -130,13 +122,11 @@ fn tap(mut r: DuplexStream, mut w: DuplexStream, log: Log) -> JoinHandle<()> {
 struct Pair {
     a: Side,
     b: Side,
-    /// Frames A sent to B and B sent to A (only filled when tapped).
     a2b: Log,
     b2a: Log,
     taps: Vec<JoinHandle<()>>,
 }
 
-/// Runs A (the dialer) and B against each other; every frame passes through a tap.
 fn run_pair(a: &TestNode, b: &TestNode, timings: Timings) -> Pair {
     let (a_w, t1_r) = tokio::io::duplex(PIPE);
     let (t1_w, b_r) = tokio::io::duplex(PIPE);
@@ -154,7 +144,6 @@ fn run_pair(a: &TestNode, b: &TestNode, timings: Timings) -> Pair {
     }
 }
 
-/// A raw peer: the test writes and reads frames itself.
 struct Raw {
     r: DuplexStream,
     w: DuplexStream,
@@ -174,8 +163,6 @@ impl Raw {
         }
     }
 
-    /// Reads frames up to and including the session's next `Done`; returns how many
-    /// `Hello`s came before it.
     async fn hellos_until_done(&mut self) -> usize {
         let mut hellos = 0;
         loop {
@@ -188,7 +175,6 @@ impl Raw {
         }
     }
 
-    /// Nothing more arrives: the session has gone quiet.
     async fn assert_quiet(&mut self) {
         let next = timeout(QUIET, read_frame::<_, SyncMsg>(&mut self.r, SYNC_MAX_FRAME)).await;
         assert!(next.is_err(), "unexpected frame: {next:?}");
@@ -202,7 +188,6 @@ impl Raw {
     }
 }
 
-/// A real, non-dialing session for `n` against a raw peer `peer`.
 fn run_against_raw(n: &TestNode, peer: NodeId) -> (Side, Raw) {
     run_against_raw_with(n, peer, quiet(), false)
 }
@@ -226,7 +211,6 @@ async fn next_round(ev: &mut broadcast::Receiver<NodeEvent>) -> NodeId {
     .expect("round completes in time")
 }
 
-/// Polls `f` every 10 ms until it is true or `limit` passes.
 async fn eventually(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
     timeout(limit, async {
         while !f() {
@@ -248,7 +232,6 @@ async fn end_of(side: Side) -> SessionEnd {
         .unwrap()
 }
 
-/// Signed ops of a throw-away node `k` (not necessarily a member), one per value length.
 fn foreign_ops(dir: &std::path::Path, k: u8, value_lens: &[usize]) -> Vec<SignedOp> {
     let c = open(dir, k, &format!("c{k}.redb"));
     let s = c.store.inner();
@@ -272,8 +255,6 @@ fn mesh() -> MeshId {
 fn vv(n: &TestNode) -> VersionVector {
     n.store.inner().version_vector().unwrap()
 }
-
-// ---------------------------------------------------------------- tests
 
 #[tokio::test(flavor = "multi_thread")]
 async fn round_exchanges_and_marks_full_sync() {
@@ -561,8 +542,6 @@ async fn message_after_silence_starts_round() {
     assert_eq!(p.b.h.metrics.rounds_completed.load(Ordering::SeqCst), 2);
 }
 
-
-/// Fast silence, no interval rounds.
 fn short_silence() -> Timings {
     Timings {
         silence: Duration::from_millis(300),
@@ -570,7 +549,6 @@ fn short_silence() -> Timings {
     }
 }
 
-/// Waits out `silence` so the next message counts as arriving after it.
 async fn let_silence_pass() {
     tokio::time::sleep(Duration::from_millis(600)).await;
 }

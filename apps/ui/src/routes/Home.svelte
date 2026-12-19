@@ -20,7 +20,6 @@
       .catch(() => (platform = null));
   });
 
-  /** This device first, then the others online first, then by name. */
   const ordered = $derived(
     [...$members].sort(
       (a, b) =>
@@ -57,7 +56,6 @@
     return Date.now();
   });
 
-  /** The address that could not be opened in the browser, shown inline. */
   let openFailed: string | null = $state(null);
 
   async function openGateway() {

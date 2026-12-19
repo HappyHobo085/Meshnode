@@ -1,6 +1,3 @@
-//! The commands. They live in a module, not at the crate root: `#[tauri::command]` both
-//! exports and re-exports each public command's macro, which clash at the root.
-
 use std::path::PathBuf;
 
 use mesh_ui::{
@@ -77,8 +74,6 @@ pub async fn deploy_wasm_file(
     ui.deploy_wasm_file(name, path, opts).await
 }
 
-/// Deploys the folder at `path` as a static site; `progress` gets the cumulative bytes
-/// read. Desktop only (Android deploys from a document tree).
 #[tauri::command]
 pub async fn deploy_static_dir(
     ui: State<'_, Ui>,
@@ -160,7 +155,6 @@ pub fn platform(ui: State<'_, Ui>) -> Platform {
     ui.platform()
 }
 
-/// Follows the daemon log on `on_event`; returns the stream id for `cancel_stream`.
 #[tauri::command]
 pub fn logs_follow<R: Runtime>(
     app: AppHandle<R>,
@@ -172,7 +166,6 @@ pub fn logs_follow<R: Runtime>(
     })
 }
 
-/// Probes a member on `on_event`; returns the stream id for `cancel_stream`.
 #[tauri::command]
 pub fn probe<R: Runtime>(
     app: AppHandle<R>,
@@ -189,7 +182,6 @@ pub fn probe<R: Runtime>(
     })
 }
 
-/// Ends a live view; an unknown or finished one is fine.
 #[tauri::command]
 pub fn cancel_stream(streams: State<'_, StreamRegistry>, stream_id: u32) {
     streams.cancel(stream_id);

@@ -3,11 +3,8 @@
   import type { HTMLAttributes } from "svelte/elements";
 
   interface Props extends HTMLAttributes<HTMLElement> {
-    /** A device's accent hue: draws its edge down the card's left side. */
     hue?: number | null;
-    /** Animates in once, when a member appears. */
     arrive?: boolean;
-    /** Dims the card, e.g. an offline device. */
     muted?: boolean;
     padding?: "md" | "lg";
     children: Snippet;

@@ -1,14 +1,7 @@
-//! launchd (spec §6.4, best-effort): the binary in `/usr/local/bin/meshd` and the daemon
-//! `/Library/LaunchDaemons/net.meshnode.meshd.plist`, run as root in this version.
-//!
-//! [`plist`] is pure and compiled everywhere; the installer is macOS-only.
-
 use std::path::{Path, PathBuf};
 
-/// The launchd label.
 pub const LABEL: &str = "net.meshnode.meshd";
 
-/// The property list's text for the binary `binary` and the data directory `data`.
 pub fn plist(binary: &Path, data: &Path) -> String {
     let args = [
         binary.display().to_string(),
@@ -55,8 +48,6 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
-/// The data directory in a plist's `ProgramArguments` (`… --data <dir>`), as [`plist`]
-/// wrote it; `None` when there is none.
 pub fn data_dir_from_plist(text: &str) -> Option<PathBuf> {
     let after_key = &text[text.find("<key>ProgramArguments</key>")?..];
     let array = &after_key[after_key.find("<array>")?..];
@@ -112,7 +103,6 @@ mod installer {
         format!("system/{LABEL}")
     }
 
-    /// Whether launchd has the daemon loaded.
     fn loaded() -> Result<bool, ServiceError> {
         Ok(output("launchctl", &["print", &target()])?.status.success())
     }
@@ -141,7 +131,6 @@ mod installer {
         remove_file(Path::new(INSTALLED_BINARY))
     }
 
-    /// Loading the daemon starts it (`RunAtLoad`).
     pub fn start() -> Result<(), ServiceError> {
         if !is_installed() {
             return Err(ServiceError::NotInstalled);
@@ -153,7 +142,6 @@ mod installer {
         }
     }
 
-    /// `KeepAlive` restarts a killed daemon, so stopping unloads it.
     pub fn stop() -> Result<(), ServiceError> {
         if !is_installed() {
             return Err(ServiceError::NotInstalled);

@@ -31,7 +31,6 @@ beforeEach(() => {
   );
 });
 
-/** Hides or shows the page, as minimising the window or backgrounding the phone does. */
 function setVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
   document.dispatchEvent(new Event("visibilitychange"));

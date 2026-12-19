@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Usage: apps/android/build-apk.sh [--release [--unsigned]]
-# (`cargo install tauri-cli --version "^2" --locked`).
 set -euo pipefail
 
 profile=debug

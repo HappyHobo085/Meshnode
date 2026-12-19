@@ -1,12 +1,7 @@
-//! OS service installation (spec §6.4): the generated systemd unit and launchd plist
-//! (golden files), the refusal without privileges, and — needing Administrator, so ignored —
-//! a real Windows install round trip.
-
 use std::path::Path;
 
 use meshd::service::{self, ServiceError, linux, macos};
 
-/// The golden file's text; git may have checked it out with CRLF line ends.
 fn golden(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
@@ -94,9 +89,6 @@ fn install_without_privileges_refused() {
     assert_eq!(std::fs::read_dir(data.path()).unwrap().count(), 0);
 }
 
-/// Installs the real service, checks it runs, stops and removes it. Needs an elevated
-/// prompt and changes the machine (Program Files, the registry, the SCM), so it only runs
-/// when asked for: `cargo test -p meshd --test service -- --ignored`.
 #[cfg(windows)]
 #[test]
 #[ignore = "needs Administrator; installs a real Windows service"]

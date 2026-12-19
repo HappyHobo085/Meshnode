@@ -2,7 +2,4 @@
 import type { LimitsDto } from "./LimitsDto";
 import type { PlacementDto } from "./PlacementDto";
 
-/**
- * What a deploy sets on the new manifest.
- */
 export type DeployOptsDto = { limits: LimitsDto, placement: PlacementDto, outbound: Array<string>, };

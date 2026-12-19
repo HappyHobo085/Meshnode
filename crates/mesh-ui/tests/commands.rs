@@ -163,8 +163,6 @@ fn accent_hue_stable() {
     assert_eq!(accent_hue(&NodeId([0xff; 32])), 15);
 }
 
-/// Ruling R6: the owner's "declare up to date" reaches the node (a founder has a full sync);
-/// without a mesh it is a wrong-state error.
 #[tokio::test(flavor = "multi_thread")]
 async fn declare_fresh_round_trip() {
     let now = std::time::SystemTime::now()

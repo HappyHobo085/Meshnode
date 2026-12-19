@@ -28,8 +28,6 @@ tracing-subscriber.workspace = true
 libc.workspace = true
 
 [features]
-# Test-only helpers: `Daemon::start_with` (fast node timings, loopback binding, quick
-# deployer rescans).
 test-hooks = [
     "mesh-core/test-hooks",
     "mesh-gateway/test-hooks",

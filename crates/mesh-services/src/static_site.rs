@@ -1,6 +1,3 @@
-//! The native static-site handler (spec §6): a collection's path → hash map, loaded once
-//! when the site is swapped in, and a `GET`/`HEAD` server over it.
-
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
@@ -10,18 +7,15 @@ use tracing::warn;
 
 use crate::error::ServicesError;
 
-/// A file larger than this is not served.
 const MAX_FILE: u64 = 64 << 20;
 const INDEX: &str = "index.html";
 
-/// A loaded static site.
 #[derive(Debug)]
 pub struct StaticSite {
     files: BTreeMap<String, BlobHash>,
 }
 
 impl StaticSite {
-    /// Reads the index of the collection rooted at `root`; it must be stored here.
     pub async fn load(blobs: &Blobs, root: [u8; 32]) -> Result<StaticSite, ServicesError> {
         let entries = blobs
             .collection_entries(BlobHash::from(root))
@@ -32,7 +26,6 @@ impl StaticSite {
         })
     }
 
-    /// Serves one request. Never fails: every outcome is an HTTP response.
     pub async fn serve(&self, blobs: &Blobs, req: &Request<Bytes>) -> Response<Bytes> {
         let head = match *req.method() {
             Method::GET => false,
@@ -65,7 +58,6 @@ impl StaticSite {
         self.file(blobs, hash, &key, req, head).await
     }
 
-    /// Whether some file lies below `key/`.
     fn is_dir(&self, key: &str) -> bool {
         let prefix = format!("{key}/");
         self.files
@@ -119,9 +111,6 @@ fn read_failed(name: &str, e: &NodeError) -> Response<Bytes> {
     plain(StatusCode::INTERNAL_SERVER_ERROR, "File unreadable")
 }
 
-/// Percent-decodes each segment once and returns the non-empty ones. `None` for anything
-/// that is not a plain relative path: `.` or `..` segments, backslashes, NUL, an encoded
-/// `/` (which would change the segmentation), a bad escape or non-UTF-8 bytes.
 fn normalise(path: &str) -> Option<Vec<String>> {
     let mut out = Vec::new();
     for raw in path.split('/').filter(|s| !s.is_empty()) {
@@ -153,9 +142,6 @@ fn decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `301` to the slashed path, keeping the query. The target is built from the normalised
-/// (decoded) `key`, each segment re-encoded, so it is always a single-slash absolute path
-/// (a request path of `//docs` must not become the protocol-relative `//docs/`).
 fn redirect(key: &str, query: Option<&str>) -> Response<Bytes> {
     let mut to = String::new();
     for seg in key.split('/') {
@@ -183,7 +169,6 @@ fn redirect(key: &str, query: Option<&str>) -> Response<Bytes> {
     }
 }
 
-/// Whether `If-None-Match` names `etag` (or is `*`). Weak validators compare as equal.
 fn matches(req: &Request<Bytes>, etag: &str) -> bool {
     req.headers()
         .get_all(header::IF_NONE_MATCH)

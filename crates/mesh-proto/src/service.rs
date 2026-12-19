@@ -1,5 +1,3 @@
-//! Service manifests stored in `_mesh` (`service/<name>`), raw postcard.
-
 use crate::ProtoError;
 use crate::ids::NodeId;
 use crate::join::MAX_TAG;
@@ -14,14 +12,12 @@ pub const MIN_TIMEOUT_MS: u64 = 100;
 pub const MAX_TIMEOUT_MS: u64 = 300_000;
 pub const MAX_BODY: u64 = 64 * 1024 * 1024;
 
-/// `[a-z0-9-]{1,32}`.
 pub fn valid_service_name(s: &str) -> bool {
     (1..=MAX_SERVICE_NAME).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Content hashes are iroh-blobs hashes.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ServiceKind {
     Wasm { module: [u8; 32] },
@@ -52,7 +48,6 @@ impl Default for Limits {
     }
 }
 
-/// Deserialization validates limits.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "RawServiceManifest")]
 pub struct ServiceManifest {
@@ -61,7 +56,6 @@ pub struct ServiceManifest {
     pub version: u64,
     pub limits: Limits,
     pub placement: Placement,
-    /// `host:port` entries the service may connect to.
     pub outbound: Vec<String>,
 }
 

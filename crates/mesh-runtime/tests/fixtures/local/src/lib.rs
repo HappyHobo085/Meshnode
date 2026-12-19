@@ -1,6 +1,3 @@
-//! Exercises `meshnode:kv/local` through HTTP routes, next to `meshnode:kv/store` so a test
-//! can tell the two apart. Values come from the query string (`v`) or, for `/lset`, from
-//! the request body when it is not empty.
 use wstd::http::{Body, Error, Request, Response, StatusCode};
 
 wit_bindgen::generate!({

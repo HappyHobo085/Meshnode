@@ -38,7 +38,6 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [features]
-# Test-only helpers; the crate's own tests enable it through the dev-dependency below.
 test-hooks = ["mesh-store/test-hooks"]
 
 [dev-dependencies]

@@ -1,6 +1,3 @@
-//! Where the files of a static deploy come from: a desktop folder, or (on Android) a
-//! picked document tree implemented by the shell.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,13 +6,10 @@ use mesh_admin::{FileMeta, MAX_UPLOAD_FILE, MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL, 
 use crate::error::{UiError, UiErrorCode};
 
 pub trait FileSource: Send {
-    /// Every file to upload, sorted by path, with `/`-separated relative paths.
     fn list(&mut self) -> Result<Vec<FileMeta>, UiError>;
-    /// The contents of one file listed by `list`.
     fn read(&mut self, path: &str) -> Result<Vec<u8>, UiError>;
 }
 
-/// Files of a desktop folder, walked recursively.
 pub struct DirSource {
     root: PathBuf,
 }
@@ -68,15 +62,10 @@ impl DirSource {
     }
 }
 
-/// A file the OS leaves in folders (`.DS_Store`, `Thumbs.db`, `desktop.ini`): never uploaded.
 pub fn is_os_file(name: &str) -> bool {
     OS_FILES.contains(&name)
 }
 
-/// The upload rules every source applies to its listing, from the listed sizes and before
-/// any file is read: drops OS files, refuses an empty listing, sorts by path, and enforces
-/// mesh-admin's limits (files, bytes per file and in total) and path rules, naming the
-/// offending path.
 pub fn check_listing(files: Vec<FileMeta>) -> Result<Vec<FileMeta>, UiError> {
     let mut files: Vec<FileMeta> = files
         .into_iter()
@@ -108,10 +97,6 @@ pub fn check_listing(files: Vec<FileMeta>) -> Result<Vec<FileMeta>, UiError> {
     Ok(files)
 }
 
-/// Reads the file `path`, listed with `size` bytes, through `read_at(offset, len)` (which
-/// returns at most `len` bytes, fewer only at the end) in chunks of at most `chunk` bytes.
-/// The result is allocated once at `size`; a file that is shorter or longer than listed (it
-/// changed since the listing) is refused, so no more than the listed bytes are ever held.
 pub fn read_sized(
     path: &str,
     size: u64,
@@ -136,7 +121,6 @@ pub fn read_sized(
     Ok(out)
 }
 
-/// An I/O failure on `path` (a folder or file of the deploy), naming it.
 fn io_err(path: &Path, e: std::io::Error) -> UiError {
     UiError::new(
         UiErrorCode::Io,

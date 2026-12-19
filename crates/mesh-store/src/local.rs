@@ -1,5 +1,3 @@
-//! Local writes: build, sign, merge and record an op in one transaction.
-
 use crate::apply::{change_for, vv_get};
 use crate::error::StoreError;
 use crate::tables::{self, META, OPS, OpRow, PENDING, VV, meta};
@@ -9,17 +7,14 @@ use mesh_proto::{OpBody, Payload, SignedOp};
 use redb::ReadableTable;
 
 impl<W: WallClock> Store<W> {
-    /// Sets `ns/key` to `value` with the empty order.
     pub fn set(&self, ns: &str, key: &str, value: &[u8]) -> Result<SignedOp, StoreError> {
         self.set_ordered(ns, key, &[], Some(value))
     }
 
-    /// Writes a tombstone for `ns/key` with the empty order.
     pub fn delete(&self, ns: &str, key: &str) -> Result<SignedOp, StoreError> {
         self.set_ordered(ns, key, &[], None)
     }
 
-    /// Writes `ns/key` with an explicit `order` (compared before the HLC); `None` is a tombstone.
     pub fn set_ordered(
         &self,
         ns: &str,
@@ -35,7 +30,6 @@ impl<W: WallClock> Store<W> {
         })
     }
 
-    /// Adds `member` to the add-only set `ns/set`.
     pub fn set_add(&self, ns: &str, set: &str, member: &[u8]) -> Result<SignedOp, StoreError> {
         self.local_write(Payload::SetAdd {
             ns: ns.to_owned(),
@@ -44,19 +38,6 @@ impl<W: WallClock> Store<W> {
         })
     }
 
-    /// Validates `payload` (before consuming a seq or ticking the clock), then in one
-    /// write transaction: reads `next_seq`, ticks the clock, signs, merges, inserts into
-    /// `ops`, sets `vv[self] = seq`, and advances `next_seq` / `last_hlc`. After commit,
-    /// publishes a local `Change` if the merge changed a row.
-    ///
-    /// Refused with [`StoreError::Rebootstrapping`] while `vv[self] != next_seq - 1`
-    /// (Ruling R18): some of this node's own seqs are not held contiguously (after
-    /// `reset_to_empty`, or with an echoed own op waiting in `pending`), and writing now
-    /// would set `vv[self]` past them, so peers would skip them as covered.
-    ///
-    /// Refused with [`StoreError::OutOfScope`] when the store's scope does not admit the
-    /// payload's namespace (sub-spec 8a §3): a partial node never creates ops that only
-    /// full nodes would hold.
     fn local_write(&self, payload: Payload) -> Result<SignedOp, StoreError> {
         self.check_scope(payload.ns())?;
         let mut body = OpBody {

@@ -27,7 +27,6 @@ windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] 
 libc.workspace = true
 
 [features]
-# Test-only helpers (`MemKv`), also used by later crates' tests.
 test-hooks = []
 
 [dev-dependencies]

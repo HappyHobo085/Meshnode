@@ -1,7 +1,3 @@
-//! The local admin API of `meshd` (spec §5): wire types, the Unix-socket / Windows
-//! named-pipe transports with operating-system access control, a server driven by an
-//! [`AdminBackend`], and a client.
-
 mod client;
 mod in_process;
 mod proto;

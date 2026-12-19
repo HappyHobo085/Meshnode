@@ -2,11 +2,9 @@
   import type { Snippet } from "svelte";
 
   interface Props {
-    /** How much is left, 0–1 (the invite countdown). */
     fraction: number;
     size?: number;
     stroke?: number;
-    /** Accessible description, e.g. "Expires in 12 minutes". */
     label: string;
     children?: Snippet;
   }

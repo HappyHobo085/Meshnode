@@ -1,6 +1,3 @@
-//! Finding the daemon to talk to (spec §4.1): the system service, else a daemon running as
-//! the user. Each candidate is probed with a `Hello` that must answer within 1 s.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -11,30 +8,25 @@ use serde::Deserialize;
 
 use crate::launch::user_data_dir;
 
-/// How long a candidate has to answer `Hello`.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Which daemon: the installed system service, or one running as the user.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionKind {
     System,
     User,
 }
 
-/// A data directory a daemon may be serving.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub kind: ConnectionKind,
     pub data_dir: PathBuf,
 }
 
-/// The candidates, in order of preference.
 #[derive(Clone, Debug, Default)]
 pub struct DaemonLocator {
     pub candidates: Vec<Candidate>,
 }
 
-/// Whether a daemon answers `Hello` on `endpoint` within [`HELLO_TIMEOUT`].
 pub async fn answers(endpoint: &Endpoint) -> bool {
     matches!(
         tokio::time::timeout(HELLO_TIMEOUT, AdminClient::connect(endpoint)).await,
@@ -43,9 +35,6 @@ pub async fn answers(endpoint: &Endpoint) -> bool {
 }
 
 impl DaemonLocator {
-    /// The first candidate whose daemon answers, its endpoint, and whether another
-    /// candidate's daemon answers too. All candidates are probed at once, so this takes at
-    /// most about [`HELLO_TIMEOUT`].
     pub async fn locate(&self) -> Option<(ConnectionKind, Endpoint, bool)> {
         let endpoints: Vec<Endpoint> = self
             .candidates
@@ -62,8 +51,6 @@ impl DaemonLocator {
     }
 }
 
-/// The candidates of spec §4.1: the system service's data directory (as its registration
-/// names it, else the platform default), then the per-user directory.
 pub fn default_candidates(service_data_dir: Option<PathBuf>) -> Vec<Candidate> {
     let system = service_data_dir.unwrap_or_else(mesh_admin::default_data_dir);
     let user = user_data_dir();
@@ -86,8 +73,6 @@ struct ServiceStatusLine {
     data_dir: Option<PathBuf>,
 }
 
-/// The installed service's data directory, from `meshd service status --json` (read-only).
-/// `None` when it is not installed, names none, or `meshd` cannot be run.
 pub fn service_data_dir(meshd: &Path) -> Option<PathBuf> {
     let mut command = Command::new(meshd);
     command
@@ -108,7 +93,6 @@ pub fn service_data_dir(meshd: &Path) -> Option<PathBuf> {
     parse_service_status(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// The `dataDir` of a `service status --json` line.
 pub fn parse_service_status(line: &str) -> Option<PathBuf> {
     serde_json::from_str::<ServiceStatusLine>(line.trim())
         .ok()?

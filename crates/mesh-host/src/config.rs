@@ -1,5 +1,3 @@
-//! `<data>/meshd.toml` (spec §6.1): load, save, and `config get` / `config set`.
-
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -10,10 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::power::PowerPolicy;
 
-/// The config file's name inside the data directory.
 pub const CONFIG_FILE: &str = "meshd.toml";
 
-/// Every key `config get` lists and `config set` accepts, in listing order.
 pub const KEYS: [&str; 9] = [
     "name",
     "tags",
@@ -45,7 +41,6 @@ pub enum ConfigError {
     },
 }
 
-/// The longest `[android] periodic_wake_s`: 10 min, well inside the 15-min alarm.
 const MAX_PERIODIC_WAKE_S: u32 = 600;
 
 fn invalid(key: &str, message: impl Into<String>) -> ConfigError {
@@ -55,22 +50,17 @@ fn invalid(key: &str, message: impl Into<String>) -> ConfigError {
     }
 }
 
-/// The contents of `meshd.toml`. Missing fields take their defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HostConfig {
-    /// This node's member name (set by `init` / `join`).
     pub name: String,
     pub tags: Vec<String>,
-    /// `"default"`, `"disabled"` or an `https://` relay URL.
     pub relay: String,
     pub discovery: bool,
-    /// `trace` … `error`; `RUST_LOG` overrides it.
     pub log_level: String,
     pub gateway: GatewaySection,
     pub services: ServicesSection,
     pub admin: AdminSection,
-    /// Android only (spec §5.3); left out of the file while it has the defaults.
     #[serde(skip_serializing_if = "AndroidConfig::is_default")]
     pub android: AndroidConfig,
 }
@@ -79,7 +69,6 @@ pub struct HostConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct GatewaySection {
     pub listen: SocketAddr,
-    /// Mapped port to the service it serves.
     #[serde(with = "port_map")]
     pub ports: BTreeMap<u16, String>,
 }
@@ -87,7 +76,6 @@ pub struct GatewaySection {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServicesSection {
-    /// The WASM memory budget; unset is half of physical RAM, capped at 4096.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_memory_mb: Option<u32>,
 }
@@ -95,17 +83,14 @@ pub struct ServicesSection {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AdminSection {
-    /// Windows: a user SID also allowed on the admin pipe (set by `service install`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_user_sid: Option<String>,
 }
 
-/// `[android]`: the power policy and the optional wake lock on each 15-min alarm.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AndroidConfig {
     pub power: PowerPolicy,
-    /// Seconds to hold a wake lock on each wall-clock alarm (`Balanced`); 0 is off.
     pub periodic_wake_s: u32,
 }
 
@@ -140,7 +125,6 @@ impl Default for GatewaySection {
     }
 }
 
-/// TOML keys are strings: the port map is stored as `{ "7801" = "sync" }`.
 mod port_map {
     use std::collections::BTreeMap;
 
@@ -166,8 +150,6 @@ mod port_map {
 }
 
 impl HostConfig {
-    /// Reads `<dir>/meshd.toml`, or returns the defaults when it does not exist. The
-    /// result is validated.
     pub fn load_or_default(dir: &Path) -> Result<HostConfig, ConfigError> {
         let path = dir.join(CONFIG_FILE);
         let text = match std::fs::read_to_string(&path) {
@@ -185,7 +167,6 @@ impl HostConfig {
         Ok(cfg)
     }
 
-    /// Writes `<dir>/meshd.toml` atomically (temp file, fsync, rename).
     pub fn save(&self, dir: &Path) -> Result<(), ConfigError> {
         let path = dir.join(CONFIG_FILE);
         let text = toml::to_string(self).map_err(|e| ConfigError::Parse {
@@ -201,7 +182,6 @@ impl HostConfig {
         })
     }
 
-    /// Checks every field against the rules of `config set`.
     pub fn validate(&self) -> Result<(), ConfigError> {
         for key in KEYS {
             let value = self.get(key).unwrap_or_default();
@@ -216,14 +196,12 @@ impl HostConfig {
         Ok(())
     }
 
-    /// Every key and its value as `config set` takes it.
     pub fn entries(&self) -> Vec<(String, String)> {
         KEYS.iter()
             .filter_map(|k| Some((k.to_string(), self.get(k)?)))
             .collect()
     }
 
-    /// One key's value as `config set` takes it; `None` for an unknown key.
     pub fn get(&self, key: &str) -> Option<String> {
         Some(match key {
             "name" => self.name.clone(),
@@ -249,9 +227,6 @@ impl HostConfig {
         })
     }
 
-    /// Validates and applies one setting. Returns whether it takes effect only after a
-    /// restart (`gateway.*`, `relay`, `discovery`, `log_level`, `services.*`, `admin.*`);
-    /// `name` and `tags` the daemon applies at once.
     pub fn set(&mut self, key: &str, value: &str) -> Result<bool, ConfigError> {
         let value = value.trim();
         match key {
@@ -368,7 +343,6 @@ impl HostConfig {
         }
     }
 
-    /// The relay setting for the node.
     pub fn relay_choice(&self) -> RelayChoice {
         match self.relay.as_str() {
             "default" => RelayChoice::Default,
@@ -386,7 +360,6 @@ fn check_port(key: &str, port: u16) -> Result<(), ConfigError> {
     }
 }
 
-/// A comma-separated list; empty entries are dropped.
 fn parse_list(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -396,7 +369,6 @@ fn parse_list(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// Checks a name and tags with the member-info limits.
 fn member_info(name: &str, tags: &[String]) -> Result<(), String> {
     MemberInfo {
         name: name.to_string(),

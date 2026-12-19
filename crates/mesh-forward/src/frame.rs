@@ -1,6 +1,3 @@
-//! Conversion between `http` messages and `httpfwd` frames (spec §3.2), and one exchange on
-//! a stream.
-
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, Request, Response, StatusCode};
 use mesh_core::Connection;
@@ -12,7 +9,6 @@ use mesh_proto::{
 
 use crate::remote::ForwardError;
 
-/// A received `httpfwd` frame does not make a valid `http` request or response.
 #[derive(Debug, thiserror::Error)]
 pub enum FrameConvError {
     #[error("invalid method")]
@@ -27,8 +23,6 @@ pub enum FrameConvError {
     HeaderValue,
 }
 
-/// A request that cannot be put in an `httpfwd` frame; answered with [`Unframeable::status`]
-/// instead of being forwarded.
 #[derive(Debug, thiserror::Error)]
 pub enum Unframeable {
     #[error(
@@ -56,7 +50,6 @@ impl Unframeable {
     }
 }
 
-/// Appends `headers` to `map`, skipping hop-by-hop ones.
 pub fn copy_headers(
     headers: Vec<(String, Vec<u8>)>,
     map: &mut http::HeaderMap,
@@ -73,7 +66,6 @@ pub fn copy_headers(
     Ok(())
 }
 
-/// `headers` as frame headers, without hop-by-hop ones.
 pub fn frame_headers(headers: &http::HeaderMap) -> Vec<(String, Vec<u8>)> {
     headers
         .iter()
@@ -82,8 +74,6 @@ pub fn frame_headers(headers: &http::HeaderMap) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// Sends one request frame on a new stream and reads the response frame (at most
-/// `HTTPFWD_MAX_FRAME`; a larger length prefix fails at once).
 pub(crate) async fn exchange(
     conn: &Connection,
     frame: &[u8],
@@ -97,8 +87,6 @@ pub(crate) async fn exchange(
         .ok_or(ForwardError::NoResponse)
 }
 
-/// The whole `httpfwd` frame (length prefix included) for `req`, without hop-by-hop
-/// headers.
 pub(crate) fn encode_request(name: &str, req: Request<Bytes>) -> Result<Vec<u8>, Unframeable> {
     let (parts, body) = req.into_parts();
     if body.len() > HTTPFWD_MAX_FRAME {
@@ -133,7 +121,6 @@ pub(crate) fn encode_request(name: &str, req: Request<Bytes>) -> Result<Vec<u8>,
     Ok(frame)
 }
 
-/// The response a frame describes, without hop-by-hop headers.
 pub(crate) fn to_response(fr: ForwardResponse) -> Result<Response<Bytes>, ForwardError> {
     if fr.status < 200 {
         return Err(FrameConvError::Status.into());

@@ -44,7 +44,6 @@ fn removal(x: u8, cutoff: u64) -> Vec<u8> {
     .unwrap()
 }
 
-/// Copies every op `from` has and `to` lacks.
 fn apply_all(to: &CoreStore, from: &CoreStore, acc: &MeshAcceptor) {
     let vv = to.version_vector().unwrap();
     for item in from.diff_since(&vv, 1000).unwrap() {

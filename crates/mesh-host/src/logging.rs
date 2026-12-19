@@ -1,7 +1,3 @@
-//! Logging (spec §6.5): `tracing` to stdout and to a daily rolling file
-//! `<data>/logs/meshd.log.<date>`, 7 files kept. `RUST_LOG` overrides the level. Also
-//! answers `LogsTail` from those files.
-
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -16,37 +12,24 @@ use tracing_subscriber::{EnvFilter, Layer, Registry};
 
 use crate::paths::logs_dir;
 
-/// The log files' name before the date suffix.
 pub const LOG_PREFIX: &str = "meshd.log";
-/// Daily files kept.
 pub const LOG_FILES_KEPT: usize = 7;
-/// How often a following `LogsTail` looks for new lines.
 const FOLLOW_POLL: Duration = Duration::from_millis(250);
-/// Lines per `LogLines` frame.
 const LINES_PER_FRAME: usize = 1000;
-/// Bytes read per look at a log file.
 const READ_CHUNK: u64 = 1024 * 1024;
-/// Chunk size when reading a log file backwards.
 const TAIL_CHUNK: u64 = 64 * 1024;
-/// Most bytes read backwards for the initial tail.
 const MAX_TAIL_READ: u64 = 64 * 1024 * 1024;
 
-/// Keeps the file writer flushing; drop it last, when the process ends.
 pub struct LoggingGuard {
     _file: Option<WorkerGuard>,
 }
 
-/// Installs the global subscriber: stdout, plus the rolling file when the log directory
-/// can be created (otherwise stdout only, with a warning). `level` is the `log_level`
-/// setting; `RUST_LOG`, when set, wins. A second call leaves the first subscriber in place.
 pub fn init(data_dir: &Path, level: &str) -> LoggingGuard {
     init_with(data_dir, level, None)
 }
 
-/// A layer added to the global subscriber by [`init_with`] (e.g. Android's logcat).
 pub type ExtraLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 
-/// [`init`], with `extra` also receiving every event that passes the level filter.
 pub fn init_with(data_dir: &Path, level: &str, extra: Option<ExtraLayer>) -> LoggingGuard {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
     let dir = logs_dir(data_dir);
@@ -87,9 +70,6 @@ pub fn init_with(data_dir: &Path, level: &str, extra: Option<ExtraLayer>) -> Log
     }
 }
 
-/// Answers `LogsTail`: the last `lines` lines of the newest log file in `dir`, then, with
-/// `follow`, new lines (also from a newer file once the day rolls over) until the client
-/// disconnects.
 pub(crate) async fn tail(
     dir: &Path,
     lines: u32,
@@ -146,7 +126,6 @@ async fn send(io: &mut RequestIo<'_>, lines: Vec<String>) -> io::Result<()> {
     Ok(())
 }
 
-/// The newest `meshd.log.<date>` file in `dir` (dates sort by name).
 fn newest_log(dir: &Path) -> io::Result<Option<PathBuf>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -169,8 +148,6 @@ fn newest_log(dir: &Path) -> io::Result<Option<PathBuf>> {
     Ok(newest)
 }
 
-/// The last `n` complete lines of `path`, and the offset just after them (a partial last
-/// line is left for following).
 fn last_lines(path: &Path, n: usize) -> io::Result<(Vec<String>, u64)> {
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
@@ -197,8 +174,6 @@ fn last_lines(path: &Path, n: usize) -> io::Result<(Vec<String>, u64)> {
     Ok((lines.split_off(skip), end))
 }
 
-/// Complete lines added to `cur` after `pos`; once `cur` has nothing new and a newer file
-/// exists, that file's lines from its start.
 fn new_lines(
     dir: &Path,
     cur: Option<PathBuf>,
@@ -219,9 +194,6 @@ fn new_lines(
     }
 }
 
-/// Complete lines of `path` from `pos` (at most [`READ_CHUNK`] bytes; a longer line comes
-/// in pieces), and the offset after them. A file that shrank is read from 0; one that
-/// vanished reads as empty.
 fn read_from(path: &Path, pos: u64) -> io::Result<(Vec<String>, u64)> {
     let mut f = match File::open(path) {
         Ok(f) => f,

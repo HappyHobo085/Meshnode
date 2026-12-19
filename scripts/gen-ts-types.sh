@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-#   (no args)  replace the generated dir with the fresh output
-#   --check    fail on any added, removed or changed file versus the generated dir
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DEST="$PWD/apps/ui/src/lib/generated"

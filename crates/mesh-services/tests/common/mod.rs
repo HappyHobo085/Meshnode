@@ -1,4 +1,3 @@
-//! Harness for the in-process node tests: loopback only, relay and discovery off, fast timings.
 #![allow(dead_code, unused_imports)]
 
 use std::path::Path;
@@ -11,7 +10,6 @@ use tokio::time::{Instant, sleep};
 
 pub use mesh_runtime::test_fixtures::fixture;
 
-/// Default timeout for a single await in the tests.
 pub const T: Duration = Duration::from_secs(30);
 
 pub fn test_cfg(dir: &Path, name: &str) -> NodeConfig {
@@ -28,7 +26,6 @@ pub fn test_cfg(dir: &Path, name: &str) -> NodeConfig {
     cfg
 }
 
-/// Polls `cond` until it holds. Panics after `limit`.
 pub async fn wait_until<F: FnMut() -> bool>(what: &str, limit: Duration, mut cond: F) {
     let deadline = Instant::now() + limit;
     while !cond() {

@@ -1,5 +1,3 @@
-# Guest components used by mesh-runtime's tests. A separate workspace (excluded from the
-# main one), built for wasm32-wasip2 by `tests/common/mod.rs` into `<target>/fixtures`.
 [workspace]
 resolver = "3"
 members = ["echo", "bad", "counter", "spin", "hog", "outbound", "local"]

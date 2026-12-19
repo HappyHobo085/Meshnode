@@ -1,6 +1,3 @@
-//! Multi-node convergence scenarios (spec §6, §11.2): live push, split and heal, relaying,
-//! late join, restart, an oversized batch and clock skew.
-
 mod common;
 
 use std::path::Path;
@@ -19,7 +16,6 @@ use tokio::time::timeout;
 const TTL: Duration = Duration::from_secs(900);
 const NS: &str = "app";
 const SET: &str = "tags";
-/// Close code for a protocol violation (spec §6.2).
 const PROTOCOL: u64 = 3;
 const TEN_MIN_MS: u64 = 10 * 60 * 1000;
 
@@ -47,7 +43,6 @@ async fn pending_len(n: &Node) -> u64 {
     n.store().call(|s| s.pending_len()).await.unwrap()
 }
 
-/// Joins the mesh `inviter` belongs to with `cfg`, as a host, and waits for the first sync.
 async fn invited_with(inviter: &Node, cfg: NodeConfig) -> Node {
     let ticket = inviter.invite(Role::Host, TTL).await.unwrap();
     let n = timeout(T, Node::join(cfg, ticket))
@@ -62,7 +57,6 @@ async fn invited(inviter: &Node, dir: &Path, name: &str) -> Node {
     invited_with(inviter, test_cfg(dir, name).0).await
 }
 
-/// Waits until every pair of `nodes` has a session.
 async fn fully_connected(nodes: &[&Node]) {
     for n in nodes {
         wait_until("full mesh", T, || async {
@@ -81,8 +75,6 @@ struct Mesh {
     dirs: Vec<TempDir>,
 }
 
-/// `count` nodes (the first founds, the others join as hosts), fully connected and
-/// converged; `tweak` adjusts every config.
 async fn mesh(count: usize, tweak: impl Fn(&mut NodeConfig)) -> Mesh {
     let dirs: Vec<TempDir> = (0..count).map(|_| tempfile::tempdir().unwrap()).collect();
     let mut nodes: Vec<Node> = Vec::new();
@@ -113,7 +105,6 @@ async fn shutdown_all(nodes: Vec<Node>) {
     }
 }
 
-/// One random write on `n`: a `set`, a `delete` or a `set_add`. Shared keys are `s0`..`s4`.
 async fn random_write(n: &Node, rng: &mut StdRng, side: &str, i: usize) {
     let key = if rng.random_bool(0.4) {
         format!("s{}", rng.random_range(0..5))

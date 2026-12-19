@@ -1,10 +1,3 @@
-//! Async facade over the blocking `mesh-store`.
-//!
-//! Every local write of the public API goes through the write gate ([`StoreHandle::set`]
-//! and the other write methods): it is refused once this node is removed and while a
-//! re-bootstrap runs. [`StoreHandle::call`] only gets a read-only [`StoreReader`], so it
-//! cannot bypass the gate. Node-local entries (`local_*`) write no op and are not gated.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,17 +11,13 @@ use crate::error::NodeError;
 
 pub type CoreStore = Store<DynClock>;
 
-/// Cloneable handle; every call runs on the blocking pool so the async runtime is never stalled.
 #[derive(Clone)]
 pub struct StoreHandle(Arc<CoreStore>, Arc<Refuse>);
 
-/// Why local writes are refused; shared by every clone of a handle.
 #[derive(Default)]
 struct Refuse {
     removed: AtomicBool,
     rebootstrapping: AtomicBool,
-    /// Every local write holds a read guard from its refusal check until its store call
-    /// has returned; [`StoreHandle::drain_writes`] takes the write side to wait them out.
     gate: Arc<RwLock<()>>,
 }
 
@@ -37,39 +26,27 @@ impl StoreHandle {
         StoreHandle(store, Arc::default())
     }
 
-    /// Direct access for the node's own tasks (sync, removal, maintenance), which are not
-    /// local writes. Do not call blocking methods from async code.
     pub(crate) fn raw(&self) -> &Arc<CoreStore> {
         &self.0
     }
 
-    /// Direct access, bypassing the write gate (tests only).
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn inner(&self) -> &Arc<CoreStore> {
         &self.0
     }
 
-    /// Store change events (wake-up signals; see `mesh_store::Change`).
     pub fn subscribe(&self) -> broadcast::Receiver<Change> {
         self.0.subscribe()
     }
 
-    /// From now on `set`, `delete` and `set_add` fail with `NodeError::Removed` (spec §3.3
-    /// step 6). Shared by every clone of this handle.
     pub(crate) fn refuse_writes_removed(&self) {
         self.1.removed.store(true, Ordering::SeqCst);
     }
 
-    /// While `on`, `set`, `delete` and `set_add` fail with `NodeError::Rebootstrapping`
-    /// (spec §7: from the export until the re-bootstrap is done, so no own op is written
-    /// after the export was taken).
     pub(crate) fn refuse_writes_rebootstrapping(&self, on: bool) {
         self.1.rebootstrapping.store(on, Ordering::SeqCst);
     }
 
-    /// Waits until every local write that passed its refusal check has finished in the
-    /// store. After `refuse_writes_rebootstrapping(true)` and this, no own op can be
-    /// written until the refusal is lifted.
     pub(crate) async fn drain_writes(&self) {
         drop(self.1.gate.write().await);
     }
@@ -84,8 +61,6 @@ impl StoreHandle {
         Ok(())
     }
 
-    /// A local write: refused as above, and the store's own refusal after a reset is
-    /// reported as `NodeError::Rebootstrapping`.
     async fn write<T: Send + 'static>(
         &self,
         f: impl FnOnce(&CoreStore) -> Result<T, StoreError> + Send + 'static,
@@ -103,8 +78,6 @@ impl StoreHandle {
         })
     }
 
-    /// Runs `f` against a read-only view of the store in one `spawn_blocking` (several
-    /// reads at once; writes go through the write methods).
     pub async fn call<T: Send + 'static>(
         &self,
         f: impl FnOnce(&StoreReader<'_>) -> Result<T, StoreError> + Send + 'static,
@@ -112,8 +85,6 @@ impl StoreHandle {
         self.call_raw(move |s| f(&StoreReader(s))).await
     }
 
-    /// Runs `f` against the whole store in one `spawn_blocking`, for the node's own tasks
-    /// (sync, removal, maintenance); its local writes go through `write` instead.
     pub(crate) async fn call_raw<T: Send + 'static>(
         &self,
         f: impl FnOnce(&CoreStore) -> Result<T, StoreError> + Send + 'static,
@@ -125,7 +96,6 @@ impl StoreHandle {
             .map_err(NodeError::from)
     }
 
-    /// [`StoreHandle::call`] with the whole store, bypassing the write gate (tests only).
     #[cfg(any(test, feature = "test-hooks"))]
     pub async fn call_unchecked<T: Send + 'static>(
         &self,
@@ -150,8 +120,6 @@ impl StoreHandle {
         self.write(move |s| s.delete(&ns, &key).map(drop)).await
     }
 
-    /// Writes `ns/key` with an explicit `order` (compared before the HLC); `None` writes a
-    /// tombstone.
     pub async fn set_ordered(
         &self,
         ns: &str,
@@ -170,8 +138,6 @@ impl StoreHandle {
             .await
     }
 
-    /// Writes a local tombstone for every live key of `ns` and returns the ops written
-    /// (see `mesh_store::Store::purge_namespace`).
     pub async fn purge_namespace(&self, ns: &str) -> Result<Vec<SignedOp>, NodeError> {
         let ns = ns.to_owned();
         self.write(move |s| s.purge_namespace(&ns)).await
@@ -201,13 +167,11 @@ impl StoreHandle {
             .await
     }
 
-
     pub async fn local_get(&self, ns: &str, key: &str) -> Result<Option<Vec<u8>>, NodeError> {
         let (ns, key) = (ns.to_owned(), key.to_owned());
         self.call_raw(move |s| s.local_get(&ns, &key)).await
     }
 
-    /// The inner `Err` is a cap breach (nothing written).
     pub async fn local_set(
         &self,
         ns: &str,
@@ -225,25 +189,20 @@ impl StoreHandle {
         self.call_raw(move |s| s.local_delete(&ns, &key)).await
     }
 
-    /// Deletes every local entry expired at `now_ms`; returns how many.
     pub async fn local_sweep(&self, now_ms: u64) -> Result<usize, NodeError> {
         self.call_raw(move |s| s.local_sweep(now_ms)).await
     }
 
-    /// Deletes every local entry of `ns`; returns how many.
     pub async fn local_drop_namespace(&self, ns: &str) -> Result<usize, NodeError> {
         let ns = ns.to_owned();
         self.call_raw(move |s| s.local_drop_namespace(&ns)).await
     }
 
-    /// The namespaces holding local entries.
     pub async fn local_namespaces(&self) -> Result<Vec<String>, NodeError> {
         self.call_raw(|s| s.local_namespaces()).await
     }
 }
 
-/// A read-only view of the store, as [`StoreHandle::call`] hands it out. Blocking: it is
-/// only reachable inside `call`'s `spawn_blocking`.
 pub struct StoreReader<'a>(&'a CoreStore);
 
 impl StoreReader<'_> {
@@ -360,8 +319,6 @@ mod tests {
         StoreHandle::new(Arc::new(store))
     }
 
-    /// Local entries are node-local bookkeeping (e.g. replay nonces): they write no op,
-    /// so the write gate, which guards own ops, does not refuse them.
     #[tokio::test]
     async fn local_writes_bypass_the_write_gate() {
         let dir = tempfile::tempdir().unwrap();

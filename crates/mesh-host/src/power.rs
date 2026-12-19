@@ -1,7 +1,3 @@
-//! Android hooks: how periodic work is driven, the power policy and its wake locks
-//! (spec §5.2, §5.3). The policy decision is the pure [`wake_lock_for`]; [`Power`] holds
-//! the locks it decides on through the host's [`WakeLockSink`].
-
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -11,34 +7,20 @@ use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
-/// How periodic work is scheduled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Periodic {
-    /// The host runs its own timers.
     #[default]
     Timers,
-    /// The embedding platform also drives periodic work: catch-up runs on
-    /// [`Daemon::wake`](crate::Daemon::wake) and on incoming traffic after
-    /// [`CATCH_UP_AFTER`] of silence. The node's own timers keep running.
     Driven,
 }
 
-/// Silence after which incoming traffic triggers a catch-up (`Periodic::Driven`).
 pub const CATCH_UP_AFTER: Duration = Duration::from_secs(60);
 
-/// Holds and releases the platform's wake locks, as the host tells it. One lock per tag;
-/// `acquire` on a tag already held refreshes its timeout; `release` releases it whatever
-/// the number of `acquire`s. `max_ms == u64::MAX` means no timeout.
-///
-/// Both are called on async tasks and while the host holds an internal lock, so an
-/// implementation must not block and must not call back into the [`Daemon`](crate::Daemon)
-/// (hand the work to another thread instead).
 pub trait WakeLockSink: Send + Sync {
     fn acquire(&self, tag: &str, max_ms: u64);
     fn release(&self, tag: &str);
 }
 
-/// `meshd.toml` `[android] power`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PowerPolicy {
@@ -48,7 +30,6 @@ pub enum PowerPolicy {
     Saver,
 }
 
-/// The power state the platform reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PowerState {
     pub policy: PowerPolicy,
@@ -56,21 +37,14 @@ pub struct PowerState {
     pub screen_on: bool,
 }
 
-/// What a wake lock would be taken for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockActivity {
     Idle,
-    /// Serving an incoming request.
     Request,
-    /// A catch-up ([`Daemon::wake`](crate::Daemon::wake)).
     CatchUp,
-    /// The 15-minute wall-clock alarm.
-    Alarm {
-        periodic_wake_s: u32,
-    },
+    Alarm { periodic_wake_s: u32 },
 }
 
-/// Why the platform calls [`Daemon::wake`](crate::Daemon::wake).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WakeReason {
     Alarm,
@@ -85,15 +59,11 @@ pub(crate) const TAG_REQUEST: &str = "request";
 pub(crate) const TAG_CATCHUP: &str = "catchup";
 pub(crate) const TAG_ALARM: &str = "alarm";
 
-/// How long the request lock is kept after the last request ends.
 pub(crate) const REQUEST_LINGER: Duration = Duration::from_secs(30);
-/// The longest a service request may run: the request lock's timeout is this plus
-/// [`REQUEST_LINGER`].
 const REQUEST_TIMEOUT_MS: u64 = MAX_TIMEOUT_MS;
 const CATCHUP_MAX_MS: u64 = 60_000;
 const SAVER_ALARM_MS: u64 = 10_000;
 
-/// The wake lock (tag, timeout in ms) to hold for `activity` in `state`, if any.
 pub fn wake_lock_for(
     state: &PowerState,
     activity: LockActivity,
@@ -120,20 +90,15 @@ pub fn wake_lock_for(
     }
 }
 
-/// Whether inbound `httpfwd` and the incoming-traffic catch-up are paused.
 pub fn saver_paused(state: &PowerState) -> bool {
     state.policy == PowerPolicy::Saver && !state.screen_on
 }
 
-/// The lock held for as long as the host runs, whatever it does: `"always"` or
-/// `"charging"`.
 fn standing_lock(state: &PowerState) -> Option<(&'static str, u64)> {
     wake_lock_for(state, LockActivity::Idle, 0)
         .filter(|(tag, _)| *tag == TAG_ALWAYS || *tag == TAG_CHARGING)
 }
 
-/// The power state and the wake locks held through the sink. Without a sink it only
-/// keeps the state.
 pub(crate) struct Power {
     sink: Option<Arc<dyn WakeLockSink>>,
     rt: Handle,
@@ -142,25 +107,19 @@ pub(crate) struct Power {
 
 struct PowerSt {
     state: PowerState,
-    /// `"always"` / `"charging"`, while held.
     standing: Option<&'static str>,
-    /// Inbound streams being served.
     in_flight: u32,
     request_held: bool,
-    /// Wakes in progress, and whether they hold `"catchup"`.
     catchups: u32,
     catchup_held: bool,
-    /// Bumped whenever a pending request release is scheduled or cancelled.
     linger_gen: u64,
     linger: Option<JoinHandle<()>>,
     alarm_gen: u64,
     alarm: Option<JoinHandle<()>>,
     alarm_held: bool,
-    /// After [`Power::close`] nothing is acquired any more.
     closed: bool,
 }
 
-/// One wake in progress: the last one to end releases `"catchup"`.
 pub(crate) struct CatchUpGuard(Arc<Power>);
 
 impl Drop for CatchUpGuard {
@@ -211,8 +170,6 @@ impl Power {
         self.st().state
     }
 
-    /// Records `state` and takes or lets go of the standing lock to match it. Returns the
-    /// previous state.
     pub(crate) fn set_state(&self, state: PowerState) -> PowerState {
         let mut st = self.st();
         let old = std::mem::replace(&mut st.state, state);
@@ -220,7 +177,6 @@ impl Power {
         old
     }
 
-    /// Takes the standing lock the current state calls for (after start).
     pub(crate) fn apply_standing(&self) {
         let mut st = self.st();
         self.reconcile(&mut st);
@@ -252,7 +208,6 @@ impl Power {
         }
     }
 
-    /// Takes (or refreshes) `"request"` if the policy calls for it.
     fn take_request(&self, st: &mut PowerSt) {
         let Some(sink) = &self.sink else { return };
         if let Some((tag, max)) =
@@ -264,7 +219,6 @@ impl Power {
         }
     }
 
-    /// Takes (or refreshes) `"catchup"` if the policy calls for it.
     fn take_catchup(&self, st: &mut PowerSt) {
         let Some(sink) = &self.sink else { return };
         if let Some((tag, max)) =
@@ -276,8 +230,6 @@ impl Power {
         }
     }
 
-    /// Marks a wake in progress for the guard's lifetime, holding `"catchup"` if the
-    /// policy calls for it. Overlapping wakes share the lock.
     pub(crate) fn catch_up_lock(self: &Arc<Self>) -> CatchUpGuard {
         let mut st = self.st();
         st.catchups += 1;
@@ -287,7 +239,6 @@ impl Power {
         CatchUpGuard(self.clone())
     }
 
-    /// The `"alarm"` lock, held for its full timeout from now (a later alarm restarts it).
     pub(crate) fn alarm(self: &Arc<Self>, periodic_wake_s: u32) {
         let Some(sink) = &self.sink else { return };
         let mut st = self.st();
@@ -323,7 +274,6 @@ impl Power {
         }));
     }
 
-    /// An inbound stream started or ended (the `httpfwd` slot's activity callback).
     pub(crate) fn activity(self: &Arc<Self>, a: Activity) {
         if self.sink.is_none() {
             return;
@@ -368,14 +318,11 @@ impl Power {
         }
     }
 
-    /// Inbound streams being served.
     #[cfg(feature = "test-hooks")]
     pub(crate) fn in_flight(&self) -> u32 {
         self.st().in_flight
     }
 
-    /// Cancels pending releases and releases every lock held. Nothing is acquired after.
-    /// Idempotent.
     pub(crate) fn close(&self) {
         let mut st = self.st();
         if st.closed {
@@ -422,7 +369,6 @@ mod tests {
         },
     ];
 
-    /// The table of spec §5.3, written out row by row.
     fn expected(s: &PowerState, a: LockActivity) -> Option<(&'static str, u64)> {
         use LockActivity as A;
         use PowerPolicy as Pol;
@@ -528,7 +474,6 @@ mod tests {
         )
     }
 
-    /// Lets spawned tasks run at the current (paused) time.
     async fn settle() {
         for _ in 0..10 {
             tokio::task::yield_now().await;
@@ -587,7 +532,6 @@ mod tests {
         p.close();
     }
 
-    /// A request lock taken before a policy change is still let go after the linger.
     #[tokio::test(start_paused = true)]
     async fn request_lock_released_after_policy_change() {
         for policy in [PowerPolicy::AlwaysOn, PowerPolicy::Saver] {
@@ -611,7 +555,6 @@ mod tests {
         }
     }
 
-    /// Dropping the standing lock mid-request takes the request lock in its place.
     #[tokio::test(start_paused = true)]
     async fn request_lock_taken_when_standing_lock_drops() {
         let (p, rec) = power(PowerState {

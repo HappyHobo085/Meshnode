@@ -1,5 +1,3 @@
-//! `svc_local`: node-local, non-replicated service entries with a TTL.
-
 mod common;
 
 use common::{AcceptAll, store};

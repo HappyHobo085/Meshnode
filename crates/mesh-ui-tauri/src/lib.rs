@@ -1,9 +1,3 @@
-//! The `#[tauri::command]` wrappers over [`mesh_ui::Ui`], shared by the desktop and Android
-//! apps: one command per `Ui` method, the live views over Tauri channels, and
-//! `cancel_stream`. Each app manages a [`Ui`] and a [`StreamRegistry`] as state and lists
-//! these commands (by path, e.g. `mesh_ui_tauri::commands::status`) in its
-//! `generate_handler!`.
-
 pub mod commands;
 mod commands_list;
 
@@ -20,7 +14,6 @@ use tokio::sync::{mpsc, oneshot};
 
 pub use commands_list::COMMANDS;
 
-/// The live views (log follow, probe) by stream id, so `cancel_stream` can end one.
 #[derive(Clone, Default)]
 pub struct StreamRegistry {
     inner: Arc<Registry>,
@@ -41,7 +34,6 @@ impl StreamRegistry {
         self.inner.live.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// A new stream id and the receiver its task watches for cancellation.
     pub fn register(&self) -> (u32, oneshot::Receiver<()>) {
         let id = self
             .inner
@@ -53,26 +45,22 @@ impl StreamRegistry {
         (id, rx)
     }
 
-    /// Ends stream `id`; an unknown or finished one is fine.
     pub fn cancel(&self, id: u32) {
         if let Some(tx) = self.live().remove(&id) {
             let _ = tx.send(());
         }
     }
 
-    /// Ends every stream (the page was reloaded: its channels are gone).
     pub fn cancel_all(&self) {
         for (_, tx) in self.live().drain() {
             let _ = tx.send(());
         }
     }
 
-    /// Forgets a stream that has ended.
     pub fn finished(&self, id: u32) {
         self.live().remove(&id);
     }
 
-    /// How many streams are live.
     pub fn len(&self) -> usize {
         self.live().len()
     }
@@ -82,10 +70,6 @@ impl StreamRegistry {
     }
 }
 
-/// Runs a live view on its own task and returns its stream id. `run` gets the sender its
-/// items go to; each item is sent on `channel` as `Item`, then `End` or `Error`. The view
-/// ends when `run` returns, when `cancel_stream(id)` is called, or when sending on
-/// `channel` fails (the page is gone); ending drops the admin connection.
 pub fn spawn_stream<R, T, F, Fut>(
     app: &AppHandle<R>,
     channel: Channel<StreamEvent<T>>,
@@ -104,8 +88,6 @@ where
     id
 }
 
-/// The part of [`spawn_stream`] that needs no app: registers the stream and returns its id
-/// and the task to run.
 pub fn stream_task<T, F, Fut>(
     registry: &StreamRegistry,
     channel: Channel<StreamEvent<T>>,
@@ -150,7 +132,6 @@ where
 mod tests {
     use super::*;
 
-    /// The names of the `#[tauri::command]` functions defined in commands.rs.
     fn wrapper_names() -> Vec<String> {
         let src = include_str!("commands.rs");
         let mut names = Vec::new();
@@ -208,7 +189,6 @@ mod tests {
         assert!(reg.is_empty());
     }
 
-    /// A daemon whose log follow sends lines until its receiver is dropped.
     struct EndlessLog;
 
     #[async_trait::async_trait]
@@ -256,8 +236,6 @@ mod tests {
         tokio::spawn(task)
     }
 
-    /// A failed send (the page is gone) ends the stream: its slot, its registry entry and
-    /// its connection are freed, so more than 4 such views never make later ones `Busy`.
     #[tokio::test(flavor = "multi_thread")]
     async fn failed_send_ends_the_stream() {
         use std::time::Duration;

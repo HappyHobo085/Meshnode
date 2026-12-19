@@ -1,6 +1,3 @@
-//! The public `Node` (spec §3.2): lifecycle, the supervisor that owns every task, and the
-//! read side of membership and peer state.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -43,24 +40,15 @@ use crate::version::{VersionHandler, local_version, sync_alpn};
 
 const STORE_FILE: &str = "store.redb";
 const EVENT_CAPACITY: usize = 1024;
-/// How long `shutdown` waits for each group of tasks before aborting them.
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long `shutdown` waits for in-flight blocking store calls to release the store file.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeStatus {
     Running,
-    Rebootstrapping {
-        waiting_for_self_seq: u64,
-    },
-    Removed {
-        by: NodeId,
-    },
-    /// Peers closed with `REMOVED`; the record itself has not arrived.
-    RefusedAsRemoved {
-        by: Vec<NodeId>,
-    },
+    Rebootstrapping { waiting_for_self_seq: u64 },
+    Removed { by: NodeId },
+    RefusedAsRemoved { by: Vec<NodeId> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,45 +57,29 @@ pub struct MemberStatus {
     pub role: Role,
     pub info: Option<MemberInfo>,
     pub effective: bool,
-    /// A session runs with this member (always true for this node itself).
     pub online: bool,
     pub rtt_ms: Option<u64>,
-    /// Wall time (ms) of the last message received from this member.
     pub last_seen_ms: Option<u64>,
-    /// Ops this node holds that the member may lack.
     pub lag: u64,
-    /// The member's versions, once a `meshnode/version` probe succeeded (this node's own
-    /// for itself); the last known one while the member is offline.
     pub version: Option<PeerVersion>,
-    /// `version` cannot sync with this node's (another `sync` protocol or store schema):
-    /// the member shows as "incompatible version" rather than just offline.
     pub incompatible: bool,
 }
 
-/// What [`Node::wake`] saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WakeOutcome {
-    /// Peers connected when `wake` was called.
     pub peers: usize,
-    /// Of those, the ones that completed a round before `wake` returned.
     pub rounds_completed: usize,
-    /// `limit` passed (or the node shut down) with some of them neither done nor
-    /// disconnected.
     pub timed_out: bool,
 }
 
-/// How long `set_info`/`set_tags_of` wait for the membership snapshot to show their write.
 const INFO_VISIBLE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A running mesh node. Call [`Node::shutdown`] to stop it; dropping it only cancels its
-/// tasks.
 pub struct Node {
     inner: Arc<Inner>,
 }
 
 pub(crate) struct Inner {
     pub(crate) cfg: NodeConfig,
-    /// This node's own versions (what the version probe serves).
     version: Arc<PeerVersion>,
     pub(crate) genesis: MeshGenesis,
     pub(crate) me: NodeId,
@@ -119,32 +91,23 @@ pub(crate) struct Inner {
     pub(crate) acc: Arc<MeshAcceptor>,
     pub(crate) invites: Arc<Mutex<Invites>>,
     join: Arc<JoinInner>,
-    /// Sticky: true once any round has completed since start.
     first_sync: Arc<watch::Sender<bool>>,
     pub(crate) membership: Arc<watch::Sender<Arc<MembershipSnapshot>>>,
     pub(crate) peers: PeerManager,
     pub(crate) events: broadcast::Sender<NodeEvent>,
     pub(crate) status: Arc<watch::Sender<NodeStatus>>,
-    /// Re-bootstrap pauses serving; whoever clears it must wake every session.
     pub(crate) serve_paused: Arc<AtomicBool>,
-    /// Held for a whole re-bootstrap run: one at a time.
     pub(crate) rebootstrap: tokio::sync::Mutex<()>,
-    /// Completed pulls from Full peers, per re-bootstrap epoch.
     pub(crate) pulls: Arc<crate::sync::FullPulls>,
-    /// Test hook: the next re-bootstrap stops the node right after its step 3.
     #[cfg_attr(not(any(test, feature = "test-hooks")), allow(dead_code))]
     pub(crate) crash_after_reset: AtomicBool,
-    /// Test hook: while true, a re-bootstrap waits in its step 3, after the status became
-    /// `Rebootstrapping` and before the store is reset.
     #[cfg_attr(not(any(test, feature = "test-hooks")), allow(dead_code))]
     pub(crate) hold_before_reset: watch::Sender<bool>,
     tasks: Mutex<JoinSet<()>>,
     pub(crate) cancel: CancellationToken,
-    /// Makes the reactor run a full rescan (a test hook, and the end of a re-bootstrap).
     pub(crate) force_lagged: Arc<Notify>,
     #[cfg_attr(not(any(test, feature = "test-hooks")), allow(dead_code))]
     lose_events: Arc<AtomicBool>,
-    /// Test hook: iroh `Endpoint::network_change` calls completed.
     #[cfg_attr(not(any(test, feature = "test-hooks")), allow(dead_code))]
     network_changes: AtomicU64,
 }
@@ -190,9 +153,6 @@ impl Inner {
     }
 }
 
-/// A non-owning, cloneable handle to a running [`Node`], for services that must neither
-/// keep the node running nor stop it: dropping a handle never cancels anything. A handle
-/// that outlives [`Node::shutdown`] keeps the store file open until it is dropped.
 #[derive(Clone)]
 pub struct NodeHandle {
     inner: Arc<Inner>,
@@ -215,7 +175,6 @@ impl NodeHandle {
         &self.inner.blobs
     }
 
-    /// The namespaces this node replicates (see [`Node::scope`]).
     pub fn scope(&self) -> Scope {
         self.inner.store.raw().scope()
     }
@@ -228,14 +187,10 @@ impl NodeHandle {
         self.inner.status()
     }
 
-    /// The node's data directory.
     pub fn data_dir(&self) -> &std::path::Path {
         &self.inner.cfg.data_dir
     }
 
-    /// Dials an effective member on `alpn` with the node's endpoint and the addresses the
-    /// peer manager knows (published record, hints, discovery). The peer's gate decides
-    /// whether it serves the protocol.
     pub async fn connect(
         &self,
         peer: NodeId,
@@ -245,7 +200,6 @@ impl NodeHandle {
             .await
     }
 
-    /// [`NodeHandle::connect`] with its own dial timeout instead of the default 30 s.
     pub async fn connect_within(
         &self,
         peer: NodeId,
@@ -264,18 +218,14 @@ impl NodeHandle {
         Ok(conn)
     }
 
-    /// The node's wall clock, in ms since the Unix epoch.
     pub fn now_ms(&self) -> u64 {
         self.inner.cfg.wall.now_ms()
     }
 
-    /// The node's events (see [`Node::subscribe`]); `MembersChanged` follows every change
-    /// to the membership snapshot that [`NodeHandle::members`] reads.
     pub fn subscribe(&self) -> broadcast::Receiver<NodeEvent> {
         self.inner.events.subscribe()
     }
 
-    /// Resolves once the node is cancelled: shut down, or its owning `Node` dropped.
     pub fn cancelled(&self) -> impl Future<Output = ()> + Send + 'static {
         self.inner.cancel.clone().cancelled_owned()
     }
@@ -297,7 +247,6 @@ pub(crate) fn own_info(cfg: &NodeConfig) -> MemberInfo {
     }
 }
 
-/// Aborts the task when dropped.
 struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
 
 impl<T> Drop for AbortOnDrop<T> {
@@ -306,8 +255,6 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-/// Extra protocols must not replace a built-in one or each other (iroh's `Router` keeps
-/// only the last handler per ALPN).
 fn check_extra_protocols(cfg: &NodeConfig) -> Result<(), NodeError> {
     let sync = sync_alpn(cfg);
     let mut seen: Vec<&[u8]> = vec![&sync, ALPN_SYNC, ALPN_JOIN, ALPN_VERSION, iroh_blobs::ALPN];
@@ -323,8 +270,6 @@ fn check_extra_protocols(cfg: &NodeConfig) -> Result<(), NodeError> {
     Ok(())
 }
 
-/// Runs the task built by `make` and restarts it with backoff if it panics (spec §10).
-/// Returns when the task returns normally or is cancelled.
 pub(crate) async fn supervise<F, Fut>(
     name: &'static str,
     cancel: CancellationToken,
@@ -352,7 +297,6 @@ pub(crate) async fn supervise<F, Fut>(
     }
 }
 
-/// Writes `addr/<me>` if the encoded value differs from the stored one.
 pub(crate) async fn publish_addr(
     store: &StoreHandle,
     me: NodeId,
@@ -388,9 +332,6 @@ async fn publish_addrs(
     }
 }
 
-/// Emits `FirstSyncComplete` the first time any round completes (nothing is persisted).
-/// It also ends a joiner's provisional targets and triggers the rescan that drops those
-/// the now complete membership does not list.
 async fn first_sync(
     mut rx: broadcast::Receiver<NodeEvent>,
     events: broadcast::Sender<NodeEvent>,
@@ -421,15 +362,6 @@ async fn first_sync(
     }
 }
 
-/// The scope of this node's store (sub-spec 8a §3), from its role in `_mesh` (`listed`)
-/// and the role it entered the mesh with (`joined_as`, from `role.json`).
-///
-/// A client is Partial. So is a node that joined as a client and is now listed as a host
-/// (re-invited as host): its store still lacks every other namespace and its vector has
-/// moved past those ops, so as Full it would serve markers over ops it never held and a
-/// peer would take them as seen. It stays Partial until a re-bootstrap as Full (role
-/// upgrade) rebuilds the store. A node listed nowhere yet (a joiner before its first
-/// sync) goes by `joined_as`; with neither, it is a host (the pre-8a default).
 pub(crate) fn own_scope(listed: Option<Role>, joined_as: Option<Role>) -> Scope {
     if listed == Some(Role::Client) || joined_as == Some(Role::Client) {
         scope_of_role(Role::Client)
@@ -438,9 +370,6 @@ pub(crate) fn own_scope(listed: Option<Role>, joined_as: Option<Role>) -> Scope 
     }
 }
 
-/// Starts a node on an established membership: opens the store, binds the endpoint, mounts
-/// the gated `sync/1` handler, publishes the address, runs the first rescan and spawns
-/// the reactor, the address watcher and the peer tasks.
 pub(crate) async fn start(
     cfg: NodeConfig,
     key: SigningKey,
@@ -687,9 +616,7 @@ pub(crate) async fn start(
         "rebootstrap",
         c,
         inner.cfg.timings.clone(),
-        move || {
-            crate::rebootstrap::driver(i.clone(), stale.clone(), due.take().unwrap_or(true))
-        },
+        move || crate::rebootstrap::driver(i.clone(), stale.clone(), due.take().unwrap_or(true)),
     ));
     let (i, c) = (inner.clone(), inner.cancel.clone());
     lock(&inner.tasks).spawn(supervise(
@@ -702,7 +629,6 @@ pub(crate) async fn start(
 }
 
 impl Node {
-    /// Founds a new mesh in an empty data directory (spec §5.3 "Founder").
     pub async fn create_mesh(cfg: NodeConfig) -> Result<Node, NodeError> {
         if read_genesis(&cfg.data_dir)?.is_some() {
             return Err(NodeError::AlreadyInMesh);
@@ -736,23 +662,18 @@ impl Node {
         }
     }
 
-    /// Joins the mesh a ticket belongs to (spec §5.3).
     pub async fn join(cfg: NodeConfig, ticket: InviteTicket) -> Result<Node, NodeError> {
         crate::join::join(cfg, ticket).await
     }
 
-    /// Issues a single-use invite ticket valid for `ttl` (spec §5.2).
     pub async fn invite(&self, role: Role, ttl: Duration) -> Result<InviteTicket, NodeError> {
         self.inner.join.invite(role, ttl).await
     }
 
-    /// After a join: dials the inviter and the peers its reply listed, admitting them before
-    /// the membership lists them, until the first sync completes (spec §5.3 step 5).
     pub(crate) fn add_join_peers(&self, ids: &[NodeId]) {
         self.inner.peers.add_provisional(ids);
     }
 
-    /// After a join: writes `info/<self>` and `addr/<self>` once the first round completed.
     pub(crate) fn spawn_publish_own(&self) {
         let i = &self.inner;
         lock(&i.tasks).spawn(crate::join::publish_own(
@@ -766,27 +687,12 @@ impl Node {
         ));
     }
 
-    /// Opens an existing data directory.
     pub async fn open(cfg: NodeConfig) -> Result<Node, NodeError> {
         let genesis = read_genesis(&cfg.data_dir)?.ok_or(NodeError::NotInitialised)?;
         let key = load_or_create_key(&cfg.data_dir)?;
         start(cfg, key, genesis, Vec::new()).await
     }
 
-    /// The owner declares this node up to date (sub-spec 8a ruling R6): records a full sync
-    /// now, for the staleness clock only (`synced_self_seq` is not advanced: nothing proves
-    /// that a peer holds this node's own ops). For a host that stayed stale (off for more
-    /// than 80 days with no other host), which would otherwise skip tombstone GC for ever.
-    ///
-    /// The risk is the owner's: this node becomes a Fresh source again, so deletions that
-    /// other hosts already cleaned up (tombstone GC) may come back through it.
-    ///
-    /// Refused with [`NodeError::Rebootstrapping`] while a re-bootstrap runs or a session
-    /// has decided on one (serving paused; its rebuilt store is fresh anyway), with
-    /// [`NodeError::Removed`] once removed, and with [`NodeError::NeverSynced`] for a store
-    /// that never completed a full sync (it holds nothing a stale host could safely rebuild
-    /// from). The final check and the refresh run under the same lock as a session's reset
-    /// decision ([`crate::sync::FullPulls`]), so a reset decided meanwhile is never undone.
     pub async fn declare_fresh(&self) -> Result<(), NodeError> {
         let inner = &self.inner;
         let busy = || {
@@ -823,16 +729,10 @@ impl Node {
         Ok(())
     }
 
-    /// Whether a sync round has completed since this node started (sticky; no race with
-    /// `subscribe`). A round with a client counts: see [`NodeEvent::FirstSyncComplete`]
-    /// for what this does not promise.
     pub fn first_sync_complete(&self) -> bool {
         *self.inner.first_sync.borrow()
     }
 
-    /// By how many ms the store's HLC floor is ahead of the wall clock beyond the allowed
-    /// skew, read live (the state behind `NodeEvent::ClockFloorAhead`, which is emitted
-    /// once at open and so is easily missed).
     pub async fn clock_floor_ahead_ms(&self) -> Option<u64> {
         self.inner
             .store
@@ -842,7 +742,6 @@ impl Node {
             .flatten()
     }
 
-    /// Waits until [`Node::first_sync_complete`] holds; false if `limit` passes first.
     pub async fn wait_first_sync(&self, limit: Duration) -> bool {
         let mut rx = self.inner.first_sync.subscribe();
         timeout(limit, rx.wait_for(|done| *done))
@@ -850,7 +749,6 @@ impl Node {
             .is_ok_and(|r| r.is_ok())
     }
 
-    /// The blob store (spec §8).
     pub fn blobs(&self) -> &Blobs {
         &self.inner.blobs
     }
@@ -863,14 +761,10 @@ impl Node {
         self.inner.genesis.mesh_id()
     }
 
-    /// The namespaces this node replicates (sub-spec 8a §3): `Scope::client()` (only
-    /// `_mesh`) for a client-role member, `Full` otherwise. Set from the node's own role
-    /// when its store is opened, before any local write or sync.
     pub fn scope(&self) -> Scope {
         self.inner.store.raw().scope()
     }
 
-    /// Every member of the mesh, with this node's view of its link.
     pub fn members(&self) -> Vec<MemberStatus> {
         self.inner.members()
     }
@@ -879,14 +773,12 @@ impl Node {
         self.inner.status()
     }
 
-    /// A cloneable, non-owning view of this node. Dropping it never cancels anything.
     pub fn handle(&self) -> NodeHandle {
         NodeHandle {
             inner: self.inner.clone(),
         }
     }
 
-    /// Reads and local writes; local writes fail with `Removed` once this node is removed.
     pub fn store(&self) -> &StoreHandle {
         &self.inner.store
     }
@@ -895,12 +787,10 @@ impl Node {
         self.inner.events.subscribe()
     }
 
-    /// Starts a round with every connected peer (Android alarm hook).
     pub fn sync_now(&self) {
         self.inner.peers.start_round_all();
     }
 
-    /// The network changed (Android hook): tell iroh and redial every peer now.
     pub fn network_change(&self) {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let inner = self.inner.clone();
@@ -912,17 +802,10 @@ impl Node {
         self.inner.peers.reset_backoff_all();
     }
 
-    /// Turns the incoming-traffic catch-up on (`Some(silence)`) or off at runtime (see
-    /// [`NodeConfig::catch_up_on_incoming_after`]).
     pub fn set_catch_up_on_incoming(&self, after: Option<Duration>) {
         self.inner.peers.set_catch_up(after);
     }
 
-    /// Catches up after a sleep (Android): [`Node::network_change`], then
-    /// [`Node::sync_now`], then waits until every peer connected at the call has completed
-    /// a round or disconnected, for at most `limit`. A round already in progress at the
-    /// call counts once it completes; a peer that disconnects counts as done (not as a
-    /// round). `timed_out` is also true when the node is shut down with peers pending.
     pub async fn wake(&self, limit: Duration) -> WakeOutcome {
         let now = Instant::now();
         let deadline = now
@@ -943,8 +826,6 @@ impl Node {
         }
     }
 
-    /// Removes member `id` (spec §4). Takes effect on each node once it receives the
-    /// record; the resulting `_mesh` change drives the rescan that applies it here.
     pub async fn remove(&self, id: NodeId) -> Result<(), NodeError> {
         let (genesis, me) = (self.inner.genesis.clone(), self.inner.me);
         let (snap, vv) = self
@@ -968,7 +849,6 @@ impl Node {
             .await
     }
 
-    /// Changes this node's own name and/or tags in `info/<self>`.
     pub async fn set_info(
         &self,
         name: Option<String>,
@@ -991,7 +871,6 @@ impl Node {
         self.write_info_and_wait(me, info).await
     }
 
-    /// Replaces the tags of member `id` (any member may change tags).
     pub async fn set_tags_of(&self, id: NodeId, tags: Vec<String>) -> Result<(), NodeError> {
         let mut info = {
             let snap = self.inner.membership.borrow();
@@ -1009,9 +888,6 @@ impl Node {
         self.write_info_and_wait(id, info).await
     }
 
-    /// Writes `info/<id>` and waits (bounded by [`INFO_VISIBLE_TIMEOUT`]) until the membership
-    /// snapshot shows it, so `members()` reads its own write. A timeout or shutdown is not an
-    /// error: the store write already succeeded.
     async fn write_info_and_wait(&self, id: NodeId, info: MemberInfo) -> Result<(), NodeError> {
         let mut rx = self.inner.membership.subscribe();
         self.store()
@@ -1038,8 +914,6 @@ impl Node {
         Ok(())
     }
 
-    /// Stops every task, closes every connection and the endpoint, and releases the store
-    /// file, so the data directory can be opened again once this returns.
     pub async fn shutdown(self) {
         let inner = self.inner.clone();
         drop(self);
@@ -1089,7 +963,6 @@ impl Drop for Node {
 
 #[cfg(any(test, feature = "test-hooks"))]
 impl NodeHandle {
-    /// Rounds this node completed with `peer` so far (0 without a slot for it).
     pub fn rounds_with_for_test(&self, peer: NodeId) -> u64 {
         self.inner
             .peers
@@ -1100,7 +973,6 @@ impl NodeHandle {
 
 #[cfg(any(test, feature = "test-hooks"))]
 impl Node {
-    /// Starts a member without `join` (the founder adds its `members` record itself).
     pub async fn start_member_for_test(
         cfg: NodeConfig,
         genesis: MeshGenesis,
@@ -1113,17 +985,14 @@ impl Node {
         start(cfg, key, genesis, hints).await
     }
 
-    /// This node's current iroh address.
     pub fn endpoint_addr_for_test(&self) -> EndpointAddr {
         self.inner.endpoint.addr()
     }
 
-    /// The next join this node accepts is applied, but its reply is never sent.
     pub fn drop_next_join_reply(&self) {
         self.inner.join.drop_next_reply();
     }
 
-    /// Closes connections to, and refuses dials and accepts from, `ids`.
     pub fn partition(&self, ids: &[NodeId]) {
         self.inner.peers.partition(ids);
     }
@@ -1132,30 +1001,22 @@ impl Node {
         self.inner.peers.heal();
     }
 
-    /// iroh `Endpoint::network_change` calls completed through [`Node::network_change`].
     pub fn network_changes_for_test(&self) -> u64 {
         self.inner.network_changes.load(Ordering::SeqCst)
     }
 
-    /// Runs one maintenance job now.
     pub async fn maint_now(&self, job: crate::maint::MaintJob) -> Result<(), NodeError> {
         crate::maint::run_job(&self.inner, job).await
     }
 
-    /// Makes the reactor behave as if its change subscription lagged (a full rescan with
-    /// the applied-cutoff cache cleared).
     pub fn force_lagged(&self) {
         self.inner.force_lagged.notify_one();
     }
 
-    /// While `on`, the reactor discards the store change events as if they were lost
-    /// (only `force_lagged` or a later event brings the rescan).
     pub fn lose_events(&self, on: bool) {
         self.inner.lose_events.store(on, Ordering::SeqCst);
     }
 
-    /// Hand-delivers to this node every op `other` holds that it lacks, as one sync round
-    /// would, without any connection. The reactor then reacts as usual.
     pub async fn deliver_from(&self, other: &Node) -> Result<(), NodeError> {
         let mine = self.inner.store.call_raw(|s| s.version_vector()).await?;
         let scope = self.scope();
@@ -1190,41 +1051,30 @@ impl Node {
             .await
     }
 
-    /// An extra dial address for a peer, as a join reply would give.
     pub fn add_hint(&self, id: NodeId, addr: NodeAddrBytes) {
         self.inner.peers.add_hint(id, addr);
     }
 
-    /// Writes `bytes` as they are (a whole frame, length prefix included) on the session
-    /// with `peer`, between two of its frames. False if no session runs with `peer`.
     pub fn send_raw_sync_frame(&self, peer: NodeId, bytes: Vec<u8>) -> bool {
         self.inner.peers.send_raw(&peer, bytes)
     }
 
-    /// The application close code `peer` gave when the last session with it ended
-    /// (`None` if it ended otherwise, or none has ended yet).
     pub fn last_peer_close_code(&self, peer: NodeId) -> Option<u64> {
         self.inner.peers.peer_close_code(&peer)
     }
 
-    /// Arms a one-shot crash: the next re-bootstrap stops this node (cancels every task)
-    /// right after its step 3, leaving `rebootstrap.bin` and the reset store behind.
     pub fn crash_after_reset(&self) {
         self.inner.crash_after_reset.store(true, Ordering::SeqCst);
     }
 
-    /// While `on`, a re-bootstrap waits in its step 3: the status is already
-    /// `Rebootstrapping`, the store not yet reset.
     pub fn hold_rebootstrap_before_reset(&self, on: bool) {
         self.inner.hold_before_reset.send_replace(on);
     }
 
-    /// Whether this node's tasks were stopped (by `shutdown`, a drop or a test crash).
     pub fn is_stopped(&self) -> bool {
         self.inner.cancel.is_cancelled()
     }
 
-    /// Open `sync/1` connections this node holds.
     pub fn connection_count(&self) -> usize {
         self.inner.peers.connection_count()
     }

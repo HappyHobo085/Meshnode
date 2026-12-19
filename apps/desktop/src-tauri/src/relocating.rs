@@ -1,6 +1,3 @@
-//! The desktop transport: the admin pipe of the daemon the locator found. When a call finds
-//! no daemon there (`DaemonUnreachable`), it locates once more and retries once.
-
 use std::future::Future;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,12 +12,10 @@ use tokio::sync::mpsc;
 
 use crate::locator::{Candidate, ConnectionKind, DaemonLocator, answers};
 
-/// What the last locate found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Located {
     pub kind: ConnectionKind,
     pub endpoint: Endpoint,
-    /// Another candidate's daemon answers too.
     pub other_running: bool,
 }
 
@@ -46,7 +41,6 @@ fn is_unreachable(e: &UiError) -> bool {
 }
 
 impl RelocatingTransport {
-    /// Nothing is located until the first call (or [`relocate`](Self::relocate)).
     pub fn new(locator: DaemonLocator) -> RelocatingTransport {
         RelocatingTransport {
             locator: Mutex::new(locator),
@@ -55,12 +49,10 @@ impl RelocatingTransport {
         }
     }
 
-    /// Replaces the candidates (e.g. once the service's data directory is known).
     pub fn set_candidates(&self, candidates: Vec<Candidate>) {
         lock(&self.locator).candidates = candidates;
     }
 
-    /// Runs the locator and remembers what it found.
     pub async fn relocate(&self) -> Option<Located> {
         let locator = lock(&self.locator).clone();
         let found = locator
@@ -76,17 +68,14 @@ impl RelocatingTransport {
         found
     }
 
-    /// What the last locate found.
     pub fn current(&self) -> Option<Located> {
         lock(&self.current).clone()
     }
 
-    /// How many times the locator has run (for tests and diagnostics).
     pub fn relocations(&self) -> u32 {
         self.relocations.load(Ordering::Relaxed)
     }
 
-    /// The connection as the UI shows it, from the last locate.
     pub fn connection(&self) -> ConnectionDto {
         match self.current() {
             None => ConnectionDto {
@@ -107,8 +96,6 @@ impl RelocatingTransport {
         }
     }
 
-    /// Why a candidate's daemon last refused to start (its `start-error.txt`), in the
-    /// candidates' order.
     fn start_error(&self) -> Option<String> {
         lock(&self.locator)
             .candidates
@@ -116,7 +103,6 @@ impl RelocatingTransport {
             .find_map(|c| mesh_admin::start_error(&c.data_dir))
     }
 
-    /// Whether this user is denied the system service's admin endpoint.
     fn no_access(&self) -> bool {
         lock(&self.locator)
             .candidates
@@ -124,7 +110,6 @@ impl RelocatingTransport {
             .any(|c| c.kind == ConnectionKind::System && mesh_admin::access_denied(&c.data_dir))
     }
 
-    /// The located endpoint, locating first if nothing is.
     async fn endpoint(&self) -> Result<(Endpoint, bool), UiError> {
         if let Some(l) = self.current() {
             return Ok((l.endpoint, false));
@@ -133,8 +118,6 @@ impl RelocatingTransport {
         Ok((l.endpoint, true))
     }
 
-    /// Runs `call` on the located daemon; on `DaemonUnreachable` locates once more and
-    /// retries once (unless it had just located).
     async fn with_retry<T, F, Fut>(&self, call: F) -> Result<T, UiError>
     where
         F: Fn(PipeTransport) -> Fut,
@@ -173,8 +156,6 @@ impl AdminTransport for RelocatingTransport {
         .await
     }
 
-    /// The source can be read only once, so instead of retrying, the daemon is checked
-    /// (and located again if gone) before the upload starts.
     async fn deploy_static(
         &self,
         name: String,

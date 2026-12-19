@@ -1,5 +1,3 @@
-//! The localhost server (spec §4.1-§4.3): routing, port mappings, limits, status page.
-
 mod common;
 
 use std::collections::BTreeMap;
@@ -19,14 +17,12 @@ use tokio::time::timeout;
 const COUNTER: &str = "counter";
 const LOOPBACK0: &str = "127.0.0.1:0";
 
-/// A parsed HTTP/1.1 response.
 struct Resp {
     status: u16,
     head: String,
     body: String,
 }
 
-/// Sends `raw` and reads the response until the server closes.
 async fn raw(addr: SocketAddr, raw: &str) -> Resp {
     let mut s = TcpStream::connect(addr).await.unwrap();
     s.write_all(raw.as_bytes()).await.unwrap();
@@ -373,7 +369,6 @@ async fn shutdown_releases_services() {
     mesh.shutdown().await;
 }
 
-
 async fn start_short(mesh: &Mesh, header_read: Duration, body_read: Duration) -> Gateway {
     Gateway::start_with_timeouts(
         cfg(&[(0, COUNTER)]),
@@ -387,7 +382,6 @@ async fn start_short(mesh: &Mesh, header_read: Duration, body_read: Duration) ->
     .unwrap()
 }
 
-/// Reads one response (head plus `Content-Length` body) without waiting for the close.
 async fn read_one(s: &mut TcpStream) -> Resp {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 4096];

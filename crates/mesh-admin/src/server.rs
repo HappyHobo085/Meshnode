@@ -1,8 +1,3 @@
-//! The admin server: accepts connections, runs the `Hello` exchange and passes requests,
-//! in order, to an [`AdminBackend`]. Rules that hold for every backend are enforced here:
-//! which requests each [`DaemonState`] accepts, `LogsTail` and `ResetIdentity` arguments,
-//! and the static-upload checks (paths, sizes, declared vs received).
-
 use std::collections::VecDeque;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -27,23 +22,14 @@ use crate::proto::{
 };
 use crate::transport::{self, Access, AdminIo, AdminStream, Endpoint, Listener};
 
-/// At most this many admin connections are served at once; more wait for a free slot.
 pub const MAX_CONNECTIONS: usize = 16;
-/// A client must send its `Hello` within this time.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HELLO_FRAME: usize = 1024;
-/// Pause after a failed accept, so a persistent failure does not spin.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
-/// A connection with no request for this long is closed (a following `LogsTail` is not
-/// idle: it ends when the client leaves).
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// While a static upload is received, each `FileData` frame must arrive within this time.
 const UPLOAD_FRAME_TIMEOUT: Duration = Duration::from_secs(60);
-/// A `FileData` frame's bytes beyond the file itself (version byte and length varint).
 const FILE_FRAME_ENVELOPE: usize = 16;
 
-/// How long a connection may sit idle between requests, and how long each upload frame
-/// may take. Only the test-hooks constructor changes them.
 #[derive(Clone, Copy, Debug)]
 pub struct ServerTimeouts {
     pub idle: Duration,
@@ -59,48 +45,32 @@ impl Default for ServerTimeouts {
     }
 }
 
-/// What the daemon does with each request.
 #[async_trait]
 pub trait AdminBackend: Send + Sync {
     fn state(&self) -> DaemonState;
-    /// Answers one request. For `DeployStatic` the files are read through `io` (files the
-    /// backend leaves unread are read and discarded afterwards); for `LogsTail` lines are
-    /// sent through `io` and the returned response (`Ok` or an error) ends the stream.
     async fn handle(&self, req: AdminRequest, io: &mut RequestIo<'_>) -> AdminResponse;
 }
 
-/// A static upload that cannot be completed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum UploadError {
-    /// The upload is not acceptable (the client sent something other than it declared, or
-    /// a path this system cannot store). The client gets `InvalidArgument`.
     #[error("invalid upload: {0}")]
     Invalid(String),
-    /// The connection failed while reading the upload.
     #[error("upload connection failed: {0}")]
     Connection(String),
-    /// Writing a received file to disk failed.
     #[error("writing an uploaded file failed: {0}")]
     Write(String),
 }
 
-/// The connection as seen by [`AdminBackend::handle`] during one request.
 pub struct RequestIo<'a> {
     src: Source<'a>,
-    /// Declared files of a `DeployStatic` not read yet.
     files: VecDeque<FileMeta>,
-    /// Set once the upload broke; the connection then closes after this request.
     failed: Option<UploadError>,
-    /// The client left, or sent bytes it should not have: close without answering.
     gone: bool,
     upload_frame_timeout: Duration,
 }
 
-/// Where a request's uploaded files come from and its log lines go.
 enum Source<'a> {
-    /// A socket / named-pipe connection.
     Conn(&'a mut dyn AdminIo),
-    /// The in-process transport: file bytes already in memory, lines to a channel.
     Memory {
         data: VecDeque<Vec<u8>>,
         lines: mpsc::Sender<Vec<String>>,
@@ -140,7 +110,6 @@ impl<'a> RequestIo<'a> {
     }
 }
 
-/// Declared files of a `DeployStatic`; empty for any other request.
 fn declared_files(req: &AdminRequest) -> VecDeque<FileMeta> {
     match req {
         AdminRequest::DeployStatic { files, .. } => files.iter().cloned().collect(),
@@ -149,8 +118,6 @@ fn declared_files(req: &AdminRequest) -> VecDeque<FileMeta> {
 }
 
 impl RequestIo<'_> {
-    /// The next uploaded file of a `DeployStatic`, checked against its declared size;
-    /// `None` once all are read, and for any other request.
     pub async fn next_file(&mut self) -> Result<Option<(FileMeta, Vec<u8>)>, UploadError> {
         if let Some(e) = &self.failed {
             return Err(e.clone());
@@ -205,8 +172,6 @@ impl RequestIo<'_> {
         Err(err)
     }
 
-    /// Reads every remaining uploaded file and writes it under `dir`, creating
-    /// subdirectories as needed.
     pub async fn save_files(&mut self, dir: &Path) -> Result<(), UploadError> {
         while let Some((meta, bytes)) = self.next_file().await? {
             let target = storable_path(dir, &meta.path)?;
@@ -219,7 +184,6 @@ impl RequestIo<'_> {
         Ok(())
     }
 
-    /// Sends one `LogLines` frame. An error means the client is gone.
     pub async fn send_lines(&mut self, lines: Vec<String>) -> io::Result<()> {
         let r = match &mut self.src {
             Source::Conn(conn) => write_frame(conn, &AdminResponse::LogLines(lines)).await,
@@ -234,8 +198,6 @@ impl RequestIo<'_> {
         r
     }
 
-    /// Resolves once the client has disconnected; meant for a following `LogsTail`, while
-    /// the client sends nothing. Cancel-safe.
     pub async fn client_gone(&mut self) {
         if !self.gone {
             match &mut self.src {
@@ -249,8 +211,6 @@ impl RequestIo<'_> {
         }
     }
 
-    /// After the backend answered: reads files it left unread, and decides how the
-    /// connection goes on.
     async fn finish(mut self, resp: AdminResponse) -> Outcome {
         if self.gone {
             return Outcome::Close;
@@ -268,9 +228,6 @@ impl RequestIo<'_> {
     }
 }
 
-/// `dir` joined with an upload path, refusing segments this system would not store as a
-/// plain file name (on Windows: drive or stream colons, wildcard characters, trailing dots
-/// or spaces, device names).
 fn storable_path(dir: &Path, rel: &str) -> Result<PathBuf, UploadError> {
     let mut p = dir.to_path_buf();
     for seg in rel.split('/') {
@@ -305,13 +262,10 @@ fn windows_file_name(seg: &str) -> bool {
 
 pub(crate) enum Outcome {
     Reply(AdminResponse),
-    /// The response, then close: the rest of the request's frames cannot be trusted.
     ReplyAndClose(AdminResponse),
     Close,
 }
 
-/// A running admin server. Dropping it stops it without waiting; prefer
-/// [`AdminServer::shutdown`].
 pub struct AdminServer {
     cancel: CancellationToken,
     tasks: TaskTracker,
@@ -319,9 +273,6 @@ pub struct AdminServer {
 }
 
 impl AdminServer {
-    /// Binds the endpoint with `access` applied and starts serving. Refuses with
-    /// [`AdminError::InUse`] when another server is live there. Must be called inside a
-    /// tokio runtime.
     pub fn bind(
         endpoint: &Endpoint,
         access: Access,
@@ -330,7 +281,6 @@ impl AdminServer {
         Self::start(endpoint, access, backend, ServerTimeouts::default())
     }
 
-    /// [`AdminServer::bind`] with other timeouts.
     #[cfg(feature = "test-hooks")]
     pub fn bind_with_timeouts(
         endpoint: &Endpoint,
@@ -364,7 +314,6 @@ impl AdminServer {
         })
     }
 
-    /// Stops accepting, closes every connection and waits for their tasks.
     pub async fn shutdown(mut self) {
         self.cancel.cancel();
         if let Some(accept) = self.accept.take() {
@@ -424,8 +373,6 @@ async fn accept_loop(
     }
 }
 
-/// One connection: `Hello`, then requests in order until the client leaves or breaks the
-/// protocol. Nothing here affects other connections.
 async fn serve(mut conn: AdminStream, backend: &dyn AdminBackend, timeouts: ServerTimeouts) {
     let hello = match timeout(
         HELLO_TIMEOUT,
@@ -483,9 +430,6 @@ async fn serve(mut conn: AdminStream, backend: &dyn AdminBackend, timeouts: Serv
     }
 }
 
-/// Requests that carry an upload or stream lines, so a plain `request` call cannot serve
-/// them. Both clients refuse them through this one predicate; `Probe` streams lines
-/// like `LogsTail`.
 pub(crate) fn needs_own_method(req: &AdminRequest) -> bool {
     matches!(
         req,
@@ -495,8 +439,6 @@ pub(crate) fn needs_own_method(req: &AdminRequest) -> bool {
     )
 }
 
-/// The one dispatch both transports use: state gating and argument checks, then the
-/// backend, then whatever the upload still owes. `io` must have been built from `req`.
 pub(crate) async fn dispatch(
     backend: &dyn AdminBackend,
     req: AdminRequest,
@@ -514,9 +456,6 @@ pub(crate) async fn dispatch(
     io.finish(resp).await
 }
 
-/// The rules every backend gets (spec §5.1): `Init`/`Join` only while uninitialised;
-/// `ResetIdentity` only when removed or uninitialised, and confirmed; while uninitialised
-/// only those, `Status`, config and logs; argument limits.
 fn check(state: DaemonState, req: &AdminRequest) -> Result<(), (ErrorCode, String)> {
     use AdminRequest as R;
     let wrong = |m: &str| Err((ErrorCode::WrongState, m.to_string()));

@@ -1,12 +1,6 @@
 <script lang="ts" module>
-  /** What to type when this device's name isn't known. */
   export const RESET_WORD = "reset";
 
-  /**
-   * The text the user types to confirm a reset: this device's name, or `RESET_WORD`. The
-   * daemon reports the name only while it can read the node or `meshd.toml`
-   * (`status_info`); the in-process status Android uses may leave it out.
-   */
   export function resetConfirmText(name: string | null | undefined): string {
     const n = name?.trim();
     return n ? n : RESET_WORD;
@@ -21,7 +15,6 @@
   import { refreshNow, status, toast } from "../lib/stores";
 
   interface Props {
-    /** The daemon accepts a reset only once the node was removed (`reset_identity_by`). */
     disabled?: boolean;
     variant?: "danger" | "primary";
   }

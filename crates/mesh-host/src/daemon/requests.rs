@@ -1,5 +1,3 @@
-//! Answers to admin requests: the [`AdminBackend`] impl of [`Daemon`].
-
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -97,7 +95,6 @@ impl AdminBackend for Daemon {
     }
 }
 
-/// An error answer: its code and message.
 pub(super) struct Fail(pub(super) ErrorCode, pub(super) String);
 
 impl From<Fail> for AdminResponse {
@@ -109,8 +106,6 @@ impl From<Fail> for AdminResponse {
 type Answer = Result<AdminResponse, Fail>;
 
 impl Daemon {
-    /// The answer to `Status`, from the running node (if any) and `meshd.toml` (if
-    /// available: it is the fallback for this node's name and tags).
     pub(super) fn status_info(
         &self,
         run: Option<&Running>,
@@ -163,7 +158,6 @@ impl Daemon {
         s
     }
 
-    /// `Init` (no ticket) or `Join`: starts the node in place and records the name.
     async fn init(&self, name: String, ticket: Option<InviteTicket>) -> AdminResponse {
         let inner = &*self.inner;
         let _t = inner.transition.lock().await;
@@ -195,8 +189,6 @@ impl Daemon {
         }
     }
 
-    /// Stops the node and deletes everything in the data directory but `meshd.toml` and
-    /// the logs (the server allows this only when removed or uninitialised).
     async fn reset_identity(&self) -> AdminResponse {
         self.reset_identity_by(Instant::now() + SHUTDOWN_LIMIT)
             .await
@@ -267,7 +259,6 @@ impl Daemon {
         AdminResponse::ConfigSet { restart_required }
     }
 
-    /// A request that needs the running node.
     async fn node_request(
         &self,
         run: &Running,
@@ -380,7 +371,6 @@ impl Daemon {
         })
     }
 
-    /// Writes this node's own name and tags to `meshd.toml` after the node took them.
     async fn remember_info(
         &self,
         name: Option<String>,
@@ -397,7 +387,6 @@ impl Daemon {
         self.save_info(&mut cfg, new).await
     }
 
-    /// Saves `new` to `meshd.toml` and installs it into the locked `cfg`.
     async fn save_info(&self, cfg: &mut HostConfig, new: HostConfig) -> Result<(), Fail> {
         save_config(&new, &self.inner.data_dir)
             .await
@@ -406,8 +395,6 @@ impl Daemon {
         Ok(())
     }
 
-    /// Receives the uploaded files into a fresh directory under `<data>/tmp`, deploys
-    /// them, and deletes the directory.
     async fn deploy_static(
         &self,
         svcs: &Services,
@@ -437,7 +424,6 @@ impl Daemon {
     }
 }
 
-/// Writes `meshd.toml` on a blocking thread.
 pub(super) async fn save_config(cfg: &HostConfig, dir: &Path) -> Result<(), String> {
     let (cfg, dir) = (cfg.clone(), dir.to_path_buf());
     match tokio::task::spawn_blocking(move || cfg.save(&dir)).await {
@@ -446,8 +432,6 @@ pub(super) async fn save_config(cfg: &HostConfig, dir: &Path) -> Result<(), Stri
     }
 }
 
-/// Deletes every entry of `dir` except [`KEPT_ON_RESET`]. Retries briefly: on Windows a
-/// file closed a moment ago may still be in use.
 pub(super) fn wipe(dir: &Path) -> io::Result<()> {
     let mut attempt = 0;
     loop {
@@ -475,8 +459,6 @@ pub(super) fn wipe(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// The one member whose id (lowercase hex) starts with `prefix`; the rule of
-/// `meshd remove`.
 fn resolve_member(node: &Node, prefix: &str) -> Result<NodeId, Fail> {
     let p = prefix.trim().to_ascii_lowercase();
     let bad = |m: String| Fail(ErrorCode::InvalidArgument, m);
@@ -512,7 +494,6 @@ fn resolve_member(node: &Node, prefix: &str) -> Result<NodeId, Fail> {
     }
 }
 
-/// Answers `Probe`: `count` pings to `peer`, one line each, until the client leaves.
 async fn probe(
     node: &NodeHandle,
     peer: NodeId,

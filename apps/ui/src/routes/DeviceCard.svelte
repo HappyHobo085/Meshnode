@@ -12,14 +12,11 @@
 
   interface Props {
     member: MemberDto;
-    /** Slides in: the member has just appeared. */
     arrive?: boolean;
-    /** The time "last seen" is measured from. */
     now?: number;
   }
   let { member, arrive = false, now = Date.now() }: Props = $props();
 
-  /** Tags shown before the rest fold behind "+n". */
   const FOLD = 5;
   let expanded = $state(false);
 

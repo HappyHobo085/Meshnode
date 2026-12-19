@@ -1,6 +1,3 @@
-//! Request dispatch: [`Services::handle`] (spec §5.3) and [`Services::local_state`], both
-//! answered from [`Services::route`] so they always agree.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,30 +19,18 @@ const NOT_PLACED: &str = "Service not placed on this node";
 const NOT_DEPLOYED: &str = "Service not deployed";
 const REBOOTSTRAPPING: &str = "Node re-bootstrapping";
 
-/// Whether this node serves a service itself right now, and if not, why not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalState {
-    /// Served here.
     Active,
-    /// Deployed, but its placement does not select this node
-    /// (`503 Service not placed on this node`).
     NotPlaced,
-    /// Placed here, but not fetched and loaded yet (`503 Service not yet replicated`).
-    /// Also reported when this node cannot read the service's manifest.
     NotReady,
-    /// This node is re-bootstrapping, or its store is not a full replica (yet): its store is
-    /// incomplete (`503 Node re-bootstrapping`).
     Frozen,
-    /// No manifest (`404 Service not deployed`).
     NotDeployed,
 }
 
-/// What this node does with a request for a service.
 enum Route {
     Serve(Arc<Active>),
-    /// Refused with the status of this state (never `Active`).
     Refuse(Refusal),
-    /// The manifest cannot be read here (`500`).
     Unreadable,
 }
 
@@ -58,8 +43,6 @@ enum Refusal {
 }
 
 impl Services {
-    /// Serves one request for service `name` on this node. Never fails: every outcome is
-    /// an HTTP response.
     pub async fn handle(&self, name: &str, req: http::Request<Bytes>) -> Response<Bytes> {
         match self.route(name).await {
             Route::Serve(active) => self.serve(name, &active, req).await,
@@ -78,10 +61,6 @@ impl Services {
         }
     }
 
-    /// What [`Services::handle`] would do with a request for `name` now: serve it
-    /// (`Active`), or answer the `503` or `404` of the other states. A manifest this node
-    /// cannot read (`handle` answers `500`) is reported as `NotReady`: another host may
-    /// still serve the service.
     pub async fn local_state(&self, name: &str) -> LocalState {
         match self.route(name).await {
             Route::Serve(_) => LocalState::Active,
@@ -114,9 +93,6 @@ impl Services {
         }
     }
 
-    /// Serves a request for an active service. WASM requests are bounded by the runtime;
-    /// a static-site request takes an in-flight slot too, and slot wait and serving run
-    /// under the manifest's `request_timeout_ms` (`504`).
     async fn serve(
         &self,
         name: &str,

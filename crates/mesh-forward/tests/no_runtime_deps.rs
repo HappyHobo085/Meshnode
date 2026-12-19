@@ -1,6 +1,3 @@
-//! `mesh-forward` is what the thin client links: it must not pull in the WASM runtime, the
-//! services crate, or the HTTP server stack.
-
 use std::process::Command;
 
 fn tree(extra: &[&str]) -> String {

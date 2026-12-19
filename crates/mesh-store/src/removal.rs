@@ -1,10 +1,3 @@
-//! Retracting a removed origin (§5.6): `on_removal(origin, cutoff_seq)`.
-//!
-//! The `removed` table holds each removed origin's effective cutoff, the highest one seen.
-//! A first removal retracts the origin's ops above the cutoff and restores, per key, that
-//! origin's best remaining op at or below it. A raised cutoff re-merges the ops in
-//! `(old, new]` that are still stored. An equal or lower cutoff changes nothing.
-
 use crate::apply::{Change, ChangeKind, removed_get, vv_get};
 use crate::error::StoreError;
 use crate::keys::{self, OP_KEY_LEN};
@@ -15,27 +8,17 @@ use mesh_proto::{NodeId, Payload};
 use redb::{ReadableTable, WriteTransaction};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The set holding removal records: `(ns, set)`. Its adds are never retracted by a
-/// removal cutoff, even when their issuer is itself removed (node-core spec §2.3).
 pub const CUTOFF_EXEMPT_SET: (&str, &str) = ("_mesh", "removed");
 
-/// True for a removal record (`set_add` into [`CUTOFF_EXEMPT_SET`]): exempt from cutoffs.
 pub(crate) fn is_cutoff_exempt(p: &Payload) -> bool {
     matches!(p, Payload::SetAdd { ns, set, .. }
         if (ns.as_str(), set.as_str()) == CUTOFF_EXEMPT_SET)
 }
 
-/// What [`Store::on_removal`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RemovalReport {
-    /// Ops of the origin newly marked invalid (first removal only).
     pub retracted_ops: usize,
-    /// Register keys whose row for the origin now holds a different op: an older value
-    /// restored by a first removal, or a re-validated op merged by a raised cutoff.
     pub restored_keys: usize,
-    /// `(ns, key)` whose row for the origin was deleted while some of the origin's ops at
-    /// or below the cutoff were already compacted, so an older value may have been lost
-    /// (§5.6 "remaining limit"). Each is also logged with `tracing::warn!`.
     pub unrestorable_keys: Vec<(String, String)>,
 }
 
@@ -43,28 +26,22 @@ fn utf8(table: &'static str, b: &[u8]) -> Result<String, StoreError> {
     String::from_utf8(b.to_vec()).map_err(|_| StoreError::corrupt(table, "name is not UTF-8"))
 }
 
-/// A `reg` row of the removed origin above the cutoff, and its replacement (if any).
 struct RegFix {
     ns: String,
     key: String,
     best: Option<(u64, RegRow)>,
 }
 
-/// A `set` row of the removed origin above the cutoff, and the origin's lowest valid add
-/// of the same member at or below the cutoff (if any).
 struct SetFix {
     ns: String,
     set: String,
     keep: Option<SetRow>,
 }
 
-/// `ops` keys of `origin` with seq in `lo..=hi`.
 fn op_range(origin: &NodeId, lo: u64, hi: u64) -> ([u8; OP_KEY_LEN], [u8; OP_KEY_LEN]) {
     (keys::op_key(origin, lo), keys::op_key(origin, hi))
 }
 
-/// First removal of `origin` with `cutoff` (§5.6 steps 1–3). Returns the report and the
-/// changes to publish.
 fn retract(
     tx: &WriteTransaction,
     origin: &NodeId,
@@ -265,8 +242,6 @@ fn retract(
     Ok((report, changes))
 }
 
-/// A raised cutoff `old → new`: ops of `origin` in `(old, new]` still in `ops` lose their
-/// invalid mark and `superseded` entry and are merged again (§5.4), in seq order.
 fn revalidate(
     tx: &WriteTransaction,
     origin: &NodeId,
@@ -325,25 +300,6 @@ fn revalidate(
 }
 
 impl<W: WallClock> Store<W> {
-    /// Applies a removal of `origin` with `cutoff_seq` (§5.6), in one write transaction:
-    /// its ops with `seq > cutoff_seq` are invalid everywhere. The effective cutoff is
-    /// the highest one seen (`removed[origin] = max(existing, cutoff_seq)`):
-    ///
-    /// - **first removal**: marks the origin's ops above the cutoff invalid, replaces each
-    ///   of its `reg` rows above the cutoff with its best remaining valid op at or below
-    ///   it (or deletes the row; see [`RemovalReport::unrestorable_keys`]) and deletes
-    ///   its `set` rows above the cutoff unless it has a valid add of the member at or
-    ///   below it;
-    /// - **raised cutoff**: the origin's stored ops in `(old, new]` become valid and are
-    ///   merged again;
-    /// - **equal or lower cutoff**: nothing (an all-zero report, no commit).
-    ///
-    /// Removal records (set rows in ns `_mesh`, set `removed`, see [`CUTOFF_EXEMPT_SET`])
-    /// are exempt: they are never marked invalid and their set rows are never deleted,
-    /// even when their issuer is the removed origin.
-    ///
-    /// The version vector is not changed. `Change` events (`local: false`) are published
-    /// after commit for every affected key and set.
     pub fn on_removal(&self, origin: NodeId, cutoff_seq: u64) -> Result<RemovalReport, StoreError> {
         let clock = self.lock_clock();
         let now_ms = clock.wall().now_ms();

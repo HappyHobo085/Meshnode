@@ -192,7 +192,6 @@ it("deploy_name_follows_the_daemon_rules", async () => {
   expect(screen.queryByRole("radio", { name: "All hosts" })).toBeNull();
 });
 
-/** Picks C:/Sites/blog and presses Deploy; the upload stays pending until `finish`. */
 async function startBlog() {
   api.desktop.pickFolder.mockResolvedValue("C:/Sites/blog");
   const done: { finish: (s: unknown) => void; fail: (e: unknown) => void } = {

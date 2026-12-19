@@ -1,5 +1,3 @@
-//! The `meshd` binary, run as a child process on temporary data directories.
-
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
@@ -30,8 +28,6 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// A data directory whose config keeps the node off the network and the gateway on a free
-/// loopback port.
 fn offline_dir() -> TempDir {
     let dir = TempDir::new().unwrap();
     let port = TcpListener::bind("127.0.0.1:0")
@@ -49,7 +45,6 @@ fn offline_dir() -> TempDir {
     dir
 }
 
-/// A `meshd run` child, killed on drop.
 struct Running(Child);
 
 impl Drop for Running {
@@ -59,7 +54,6 @@ impl Drop for Running {
     }
 }
 
-/// Initialises `dir` locally and starts a daemon on it, waiting for its admin endpoint.
 fn start_daemon(dir: &Path) -> Running {
     let o = meshd(dir, &["init", "--name", "pc"]);
     assert!(o.status.success(), "init: {} {}", stdout(&o), stderr(&o));
@@ -336,8 +330,6 @@ fn closed_stdout_pipe_does_not_panic() {
     assert_ne!(o.status.code(), Some(101));
 }
 
-/// A node that joins a running daemon's mesh through a local `join`; a bad join leaves the
-/// directory reusable.
 #[test]
 fn local_join_success_and_failure_leave_a_reusable_dir() {
     let host_dir = offline_dir();
@@ -363,8 +355,6 @@ fn local_join_success_and_failure_leave_a_reusable_dir() {
     drop(host);
 }
 
-/// Probing a member that never answers fails every sample: the summary says so and the
-/// exit code is 2.
 #[test]
 fn probe_all_failed_exits_2() {
     let host_dir = offline_dir();
@@ -414,8 +404,6 @@ fn probe_all_failed_exits_2() {
     assert!(out.contains("failed=2/2"), "{out}");
 }
 
-/// `service status --json` is one JSON line with the state and the installed data directory.
-/// Read-only: it never installs or changes the service.
 #[test]
 fn service_status_json_shape() {
     let dir = TempDir::new().unwrap();
@@ -445,8 +433,6 @@ fn service_status_json_shape() {
     }
 }
 
-/// Ruling R6: `declare-fresh` refuses without `--yes` (printing the risk, the daemon is not
-/// asked), and with it the daemon declares the node up to date.
 #[test]
 fn declare_fresh_needs_yes() {
     let dir = TempDir::new().unwrap();

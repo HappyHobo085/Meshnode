@@ -1,6 +1,3 @@
-//! Maintenance (§5.5, §5.7): compaction, tombstone GC, staleness, re-bootstrap support
-//! and namespace purge.
-
 use crate::apply::{Change, ChangeKind, vv_get};
 use crate::error::StoreError;
 use crate::keys::{self, OP_KEY_LEN};
@@ -15,31 +12,18 @@ use mesh_proto::{NodeId, Payload, SignedOp};
 use redb::{ReadableDatabase, ReadableTable, TableHandle, WriteTransaction};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// How long an op must have been superseded (or invalid) before compaction may delete
-/// it (§5.5). Retraction of a removed origin can restore ops younger than this.
 pub const SETTLE_MS: u64 = 7 * 86_400_000;
-/// Age after which a winning tombstone with the empty order is GC'd (§5.7). The age is
-/// measured both by the tombstone's HLC wall time and by when this store received it
-/// (Ruling R14), so a tombstone arriving late from an offline device is kept here for
-/// this long after its arrival.
 pub const TOMBSTONE_TTL_MS: u64 = 90 * 86_400_000;
-/// A store whose last full sync is older than this must re-bootstrap (§5.7).
 pub const STALE_MS: u64 = 80 * 86_400_000;
 
-/// Result of [`Store::export_unsynced_local_ops`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Export {
-    /// Items to re-apply, in order.
     pub items: Vec<SyncItem>,
-    /// Own `Set` ops too old to re-apply (older than [`TOMBSTONE_TTL_MS`]).
     pub expired: Vec<SignedOp>,
 }
 
-/// Tables [`Store::reset_to_empty`] leaves alone: `svc_local*` hold node-local service
-/// entries (replay nonces and the like), which no catch-up would bring back.
 const KEEP_TABLES_ON_RESET: [tables::Def; 4] = [META, REMOVED, SVC_LOCAL, SVC_LOCAL_COUNT];
 
-/// `meta` rows kept by [`Store::reset_to_empty`].
 const KEEP_ON_RESET: [&str; 5] = [
     meta::MESH,
     meta::NODE,
@@ -48,10 +32,6 @@ const KEEP_ON_RESET: [&str; 5] = [
     meta::LAST_HLC,
 ];
 
-/// True if the `ops` row under `k` may be deleted by compaction: it exists, is not a
-/// valid `SetAdd` (an invalid op was never merged, so any kind may go), is at or below
-/// `vv[origin]` (so its absence is reported as `Covered`), and is not its origin's
-/// current `reg` row for its key.
 fn compactable(tx: &WriteTransaction, k: &[u8; OP_KEY_LEN]) -> Result<bool, StoreError> {
     let (origin, seq) = keys::split_op_key("ops", k)?;
     let row: OpRow = {
@@ -79,7 +59,6 @@ fn compactable(tx: &WriteTransaction, k: &[u8; OP_KEY_LEN]) -> Result<bool, Stor
     }
 }
 
-/// Deletes the `ops` row and the `superseded` entry under each key of `doomed`.
 fn delete_ops(tx: &WriteTransaction, doomed: &[[u8; OP_KEY_LEN]]) -> Result<(), StoreError> {
     let mut ops = tx.open_table(OPS)?;
     let mut sup = tx.open_table(SUPERSEDED)?;
@@ -94,26 +73,17 @@ fn utf8(b: &[u8]) -> Result<String, StoreError> {
     String::from_utf8(b.to_vec()).map_err(|_| StoreError::corrupt("reg", "name is not UTF-8"))
 }
 
-/// A key due for GC: its winner and what deleting it would remove.
 struct Doomed {
     order: Vec<u8>,
     hlc: Hlc,
     origin: NodeId,
-    /// Seq of the winning tombstone's op.
     seq: u64,
     change: Change,
     ops: BTreeSet<[u8; OP_KEY_LEN]>,
-    /// Deleting would drop one of this node's own ops not yet covered by a full sync.
     unsafe_own: bool,
 }
 
 impl<W: WallClock> Store<W> {
-    /// Compaction (§5.5), in one write transaction. Deletes an `ops` row whose
-    /// `superseded` entry is at least [`SETTLE_MS`] old, together with that entry. Valid
-    /// ops enter `superseded` when they lose; invalid ops when they become invalid. Never
-    /// deletes a valid `SetAdd` op, an op above its origin's vv, or an op that is its
-    /// origin's current `reg` row. Peers asking for a deleted seq receive a `Covered`
-    /// marker from `diff_since`. Returns the number of `ops` rows deleted.
     pub fn compact(&self) -> Result<usize, StoreError> {
         let clock = self.lock_clock();
         let now = clock.wall().now_ms();
@@ -141,19 +111,6 @@ impl<W: WallClock> Store<W> {
         Ok(doomed.len())
     }
 
-    /// Tombstone GC (§5.7), in one write transaction. Does nothing while the store is
-    /// stale. For every key whose winner (over all origins) is a tombstone with the empty
-    /// order that is older than [`TOMBSTONE_TTL_MS`] both by `hlc.ms()` and by its local
-    /// `received_ms` (Ruling R14; ordered tombstones are never GC'd), deletes **all** of
-    /// the key's `reg` rows
-    /// (deleting only the tombstone would bring back an older value of another origin),
-    /// every valid `ops` row of the key (including superseded ops compaction has not
-    /// removed yet, so a fresh peer catching up from this store can't resurrect an old
-    /// value) and every invalid op of the key that does not beat the winner, each with its
-    /// `superseded` entry. A key is skipped if that would delete one of this node's own
-    /// ops with a seq above the `synced_self_seq` of the last full sync (any own op if it
-    /// never synced): the op may not have reached any peer yet. Set rows are untouched. Publishes one `Change` per GC'd key
-    /// after commit (`local: false`: nothing to broadcast). Returns the number of keys.
     pub fn gc(&self) -> Result<usize, StoreError> {
         let clock = self.lock_clock();
         let now = clock.wall().now_ms();
@@ -303,8 +260,6 @@ impl<W: WallClock> Store<W> {
         Ok(n)
     }
 
-    /// True if the last full sync is older than [`STALE_MS`]; the caller must then
-    /// re-bootstrap (§5.7). A store that has never completed a full sync is not stale.
     pub fn is_stale(&self) -> Result<bool, StoreError> {
         let now = self.lock_clock().wall().now_ms();
         Ok(self
@@ -312,19 +267,6 @@ impl<W: WallClock> Store<W> {
             .is_some_and(|t| t < now.saturating_sub(STALE_MS)))
     }
 
-    /// This node's own ops with a seq above the `synced_self_seq` of the last full sync
-    /// (Ruling R15) — all of them if it never synced — in seq order, for re-applying after
-    /// re-bootstrap. Own ops already compacted leave holes; for a hole strictly above the
-    /// boundary (before an exported op that does not directly follow the previous exported
-    /// one or the boundary) a `Covered { origin: self, upto: seq - 1 }` is emitted, so
-    /// re-applying never parks an op behind a gap. Seqs at or below the boundary are never
-    /// covered by an export: the catch-up from the peers brings them back. Re-apply `Op`
-    /// items with `apply` and `Covered` items with `apply_covered(self, upto, upto, ..)`,
-    /// in order.
-    ///
-    /// Own `Set` ops whose `hlc.ms()` is older than [`TOMBSTONE_TTL_MS`] (by the store's
-    /// wall clock) are not exported: they come back in [`Export::expired`] and their seqs
-    /// count as holes. `SetAdd` ops never expire.
     pub fn export_unsynced_local_ops(&self) -> Result<Export, StoreError> {
         let cutoff = self
             .lock_clock()
@@ -361,19 +303,6 @@ impl<W: WallClock> Store<W> {
         Ok(out)
     }
 
-    /// Clears every table except `meta` and `removed`, in one write transaction. `meta`
-    /// keeps the mesh and node ids, schema, `next_seq` and `last_hlc` (so seqs and HLCs
-    /// never repeat); `last_full_sync_ms` and `synced_self_seq` are removed because the
-    /// store is now empty.
-    /// `removed` is kept so the catch-up that follows still stores ops above a removal
-    /// cutoff as invalid. Publishes nothing.
-    ///
-    /// Local writes are refused with [`StoreError::Rebootstrapping`] from here until
-    /// `vv[self]` is back at `next_seq - 1` (Ruling R18, enforcing the R10 contract): the
-    /// catch-up from the peers plus re-applying the items from
-    /// [`Store::export_unsynced_local_ops`] restore it. A local write in between would set
-    /// `vv[self]` past seqs this store no longer holds, so `diff_since` would report the
-    /// unsynced ops as `Covered` and peers would skip them.
     pub fn reset_to_empty(&self) -> Result<(), StoreError> {
         let _clock = self.lock_clock();
         let tx = self.db.begin_write()?;
@@ -400,17 +329,6 @@ impl<W: WallClock> Store<W> {
         Ok(())
     }
 
-    /// Writes a local tombstone for every live key of `ns` (via [`Store::set_ordered`]
-    /// with the winner's order, so it beats ordered winners too; each gets its own seq
-    /// and op) and returns the ops in key order for broadcasting. Not atomic: keys are
-    /// listed first, then deleted one by one.
-    ///
-    /// Set members are untouched: sets are grow-only, so they survive a purge until the
-    /// namespace itself is tombstoned in `_mesh` (sub-spec 3). A `ns` containing NUL has
-    /// no keys, so nothing is written.
-    ///
-    /// Refused with [`StoreError::OutOfScope`] before anything is written when the store's
-    /// scope does not admit `ns`.
     pub fn purge_namespace(&self, ns: &str) -> Result<Vec<SignedOp>, StoreError> {
         const PAGE: u32 = 1024;
         self.check_scope(ns)?;

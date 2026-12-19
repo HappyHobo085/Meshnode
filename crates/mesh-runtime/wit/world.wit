@@ -1,9 +1,5 @@
 package meshnode:service;
 
-/// A Meshnode service: a `wasi:http` handler that stores its data in `meshnode:kv`
-/// (`store`, replicated; `local`, this node only).
-/// No filesystem, no sockets, no environment variables, no arguments, no preopened
-/// directories. `wasi:io` and `wasi:http/types` come in as dependencies of the imports.
 world service {
   import wasi:clocks/monotonic-clock@0.2.12;
   import wasi:clocks/wall-clock@0.2.12;

@@ -10,7 +10,6 @@
   import { navigate } from "../lib/router";
   import { refreshNow, status, toast } from "../lib/stores";
 
-  /** The hue the preview tile uses before this device has an id (the app's own teal). */
   const PREVIEW_HUE = 172;
 
   let name = $state($chosenName ?? $status?.name ?? "");

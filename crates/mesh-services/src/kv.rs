@@ -1,16 +1,6 @@
-//! A service's key-value data over the gated store.
-
 use mesh_core::{NodeError, StoreError, StoreHandle};
 use mesh_runtime::{KvBackend, KvError};
 
-/// [`KvBackend`] over one namespace of the replicated store. The namespace is fixed at
-/// construction, so a service cannot reach another one. Writes go through the store's
-/// write gate, which refuses them on a removed or re-bootstrapping node.
-///
-/// `local_*` use the node-local `svc_local` entries of the same namespace. The namespace
-/// is generation-qualified, so after a purge the old generation's local entries are
-/// unreachable (and the GC pass deletes them). Local writes create no op and are not
-/// gated.
 #[derive(Clone)]
 pub struct ServiceKv {
     store: StoreHandle,

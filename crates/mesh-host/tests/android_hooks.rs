@@ -1,6 +1,3 @@
-//! The Android hooks on real daemons: wake, the power policy's wake locks and Saver's
-//! pause, the in-process admin API, and the `[android]` config section.
-
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::sync::{Arc, Mutex};
@@ -23,10 +20,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{sleep, timeout};
 
-/// Limit for any single await.
 const T: Duration = Duration::from_secs(60);
 
-/// Records every acquire (`+tag:max`) and release (`-tag`).
 #[derive(Default)]
 struct Rec(Mutex<Vec<String>>);
 
@@ -44,7 +39,6 @@ impl Rec {
         self.0.lock().unwrap().clone()
     }
 
-    /// The events for `tag` only.
     fn of(&self, tag: &str) -> Vec<String> {
         self.all()
             .into_iter()
@@ -53,7 +47,6 @@ impl Rec {
     }
 }
 
-/// A loopback port nobody listens on right now.
 fn free_port() -> u16 {
     StdTcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -74,7 +67,6 @@ fn test_config() -> HostConfig {
     }
 }
 
-/// An Android-like host: no admin socket, driven periodic work, wake locks recorded.
 fn phone() -> (HostOptions, Arc<Rec>) {
     let rec = Arc::new(Rec::default());
     let sink: Arc<dyn WakeLockSink> = rec.clone();
@@ -158,7 +150,6 @@ async fn start_test(dir: TempDir, mut cfg: HostConfig, opts: TestOptions) -> D {
     D { daemon, admin, dir }
 }
 
-/// Polls `cond` until it holds; panics after [`T`].
 async fn wait_for<F, Fut>(what: &str, mut cond: F)
 where
     F: FnMut() -> Fut,
@@ -171,12 +162,10 @@ where
     }
 }
 
-/// A desktop daemon `a` (initialised) and a phone daemon `b` (joined), both online.
 async fn pair() -> (D, D, Arc<Rec>) {
     pair_with(None).await
 }
 
-/// [`pair`] with `b`'s node on wall clock `wall_b`.
 async fn pair_with(wall_b: Option<DynClock>) -> (D, D, Arc<Rec>) {
     let a = start(test_config(), HostOptions::default()).await;
     assert_eq!(
@@ -219,7 +208,6 @@ async fn pair_with(wall_b: Option<DynClock>) -> (D, D, Arc<Rec>) {
     (a, b, rec)
 }
 
-/// `a` deploys the counter, placed on `b` only; waits until `b` serves it.
 async fn counter_on(a: &D, b: &D) {
     let opts = DeployOpts {
         placement: Placement::Nodes(vec![b.id().await]),
@@ -244,7 +232,6 @@ async fn counter_on(a: &D, b: &D) {
     .await;
 }
 
-/// `(status, body)` of a GET through a gateway, with this Host header.
 async fn http_get(addr: SocketAddr, host: &str, path: &str) -> (u16, String) {
     let mut s = timeout(T, TcpStream::connect(addr)).await.unwrap().unwrap();
     let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
@@ -295,7 +282,6 @@ async fn wake_triggers_catch_up() {
     b.stop().await;
 }
 
-/// Spec §5.3: Balanced holds the catch-up lock during the incoming-traffic catch-up too.
 #[tokio::test]
 async fn incoming_after_silence_takes_catchup_lock() {
     let now = SystemTime::now()

@@ -1,7 +1,3 @@
-//! Partial replication in the node (sub-spec 8a §3): a client-role member replicates only
-//! `_mesh`, announces its scope in `Hello`, and Full nodes never take a Partial peer's
-//! `Covered` markers as proof that anything was seen.
-
 mod common;
 
 use std::path::Path;
@@ -27,8 +23,6 @@ use tokio::time::timeout;
 const TTL: Duration = Duration::from_secs(900);
 const PROTOCOL: u64 = 3;
 
-// ---------------------------------------------------------------- node helpers
-
 async fn founder(dir: &Path) -> Node {
     Node::create_mesh(test_cfg(dir, "a").0).await.unwrap()
 }
@@ -48,7 +42,6 @@ async fn get(n: &Node, ns: &str, k: &str) -> Option<Vec<u8>> {
     n.store().get(ns, k).await.unwrap()
 }
 
-/// Waits until `to` holds everything of `from`'s own origin (ops or covered markers).
 async fn caught_up_with(to: &Node, from: &Node) {
     let id = from.node_id();
     let want = vv_of(from).await.get(&id);
@@ -58,7 +51,6 @@ async fn caught_up_with(to: &Node, from: &Node) {
     .await;
 }
 
-/// Hosts A (founder) and B, client C (invited by A).
 async fn mesh_abc(dirs: &[tempfile::TempDir]) -> (Node, Node, Node) {
     let a = founder(dirs[0].path()).await;
     let b = join(
@@ -98,8 +90,6 @@ async fn assert_no_svc(c: &Node) {
     );
 }
 
-// ---------------------------------------------------------------- node tests
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_store_holds_only_mesh() {
     let d = dirs(3);
@@ -128,8 +118,6 @@ async fn client_store_holds_only_mesh() {
     }
 }
 
-/// Ruling R1: the catch-up a client joiner gets (its first round with the inviter, which
-/// recorded it as a client before replying) is scoped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_join_catch_up_is_scoped() {
     let d = dirs(2);
@@ -284,8 +272,6 @@ async fn client_write_outside_mesh_refused() {
     c.shutdown().await;
 }
 
-// ---------------------------------------------------------------- session tests
-
 fn key(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
@@ -314,8 +300,6 @@ fn quiet() -> Timings {
     }
 }
 
-/// The founder's store (node 1) listing node 2 as a host and node 3 as a client, with some
-/// `app` ops of its own.
 fn founder_store(dir: &Path) -> StoreHandle {
     founder_store_with_clock(dir).0
 }
@@ -342,7 +326,6 @@ fn founder_store_with_clock(dir: &Path) -> (StoreHandle, ManualClock) {
     (StoreHandle::new(Arc::new(s)), clock)
 }
 
-/// The founder's store, stale: its last full sync was 81 days ago.
 fn stale_founder_store(dir: &Path) -> StoreHandle {
     let (a, clock) = founder_store_with_clock(dir);
     a.inner().mark_full_sync(0).unwrap();
@@ -368,7 +351,6 @@ impl Raw {
             .unwrap()
     }
 
-    /// Every frame up to and including the next `Done`.
     async fn until_done(&mut self) -> Vec<SyncMsg> {
         let mut out = Vec::new();
         loop {
@@ -519,8 +501,6 @@ async fn hello_announces_own_scope() {
     }
 }
 
-/// Ruling C1c: a stale store syncs on with a stale client (it serves it, says it is
-/// stale, and the round refreshes nothing).
 #[tokio::test(flavor = "multi_thread")]
 async fn stale_store_keeps_syncing_with_a_client() {
     let dir = tempfile::tempdir().unwrap();
@@ -553,8 +533,6 @@ async fn stale_store_keeps_syncing_with_a_client() {
     assert!(!join.is_finished());
 }
 
-/// Ruling C1: a stale store meeting a fresh Full peer ends the session to re-bootstrap
-/// from it, without serving it.
 #[tokio::test(flavor = "multi_thread")]
 async fn stale_store_and_fresh_host_end_stale() {
     let dir = tempfile::tempdir().unwrap();
@@ -573,8 +551,6 @@ async fn stale_store_and_fresh_host_end_stale() {
     ));
 }
 
-/// Ruling C1c (replaces the C1 `PeerStale` refusal): two stale stores sync as usual; the
-/// round refreshes nothing and nothing resets.
 #[tokio::test(flavor = "multi_thread")]
 async fn stale_store_syncs_with_stale_host() {
     let dir = tempfile::tempdir().unwrap();
@@ -596,8 +572,6 @@ async fn stale_store_syncs_with_stale_host() {
     assert!(!join.is_finished());
 }
 
-/// Rulings C1c/C1d: a round with a Fresh client refreshes the last-full-sync time of a
-/// store that is not stale (not `synced_self_seq`), but never rescues a stale one.
 #[tokio::test(flavor = "multi_thread")]
 async fn fresh_client_round_refreshes_time_only_if_not_stale() {
     let mut vv = VersionVector::default();
@@ -635,7 +609,6 @@ async fn fresh_client_round_refreshes_time_only_if_not_stale() {
     assert!(!join.is_finished());
 }
 
-/// Ruling C1c: two Empty stores that complete a round both stay Empty.
 #[tokio::test(flavor = "multi_thread")]
 async fn empty_pair_stays_empty() {
     let dir = tempfile::tempdir().unwrap();
@@ -660,8 +633,6 @@ async fn empty_pair_stays_empty() {
     assert!(!join.is_finished());
 }
 
-/// Ruling C1c: an inherited `since_ms` is clamped, so the store is stale whatever a stale
-/// peer claims.
 #[tokio::test(flavor = "multi_thread")]
 async fn inherited_staleness_is_clamped() {
     let dir = tempfile::tempdir().unwrap();
@@ -684,8 +655,6 @@ async fn inherited_staleness_is_clamped() {
     assert!(a.inner().is_stale().unwrap());
 }
 
-/// Ruling I3: in live mode, a client never gets a `Covered` above what the host has
-/// announced (`Hello` or `Advertise`), and the in-scope op behind it follows.
 #[tokio::test(flavor = "multi_thread")]
 async fn live_markers_never_above_announced() {
     let dir = tempfile::tempdir().unwrap();
@@ -733,8 +702,6 @@ async fn live_markers_never_above_announced() {
     assert!(covered >= 1);
 }
 
-/// A client data dir without `role.json` (lost, or from before it existed) still opens as
-/// a client once its `members` record is in the store.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_dir_without_role_json_opens_partial() {
     let d = dirs(2);
@@ -765,8 +732,6 @@ async fn client_dir_without_role_json_opens_partial() {
     c.shutdown().await;
 }
 
-/// Ruling A1: an `Advertise` before the peer's `Hello` (scope and role unchecked) is a
-/// protocol violation; a `Covered` after it raises nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn advertise_before_hello_is_protocol_error() {
     let dir = tempfile::tempdir().unwrap();
@@ -788,8 +753,6 @@ async fn advertise_before_hello_is_protocol_error() {
     assert_eq!(a.inner().version_vector().unwrap(), before);
 }
 
-/// Ruling A2: a stale client syncs on with a stale host (and with an empty one); it resets
-/// only for a Fresh host.
 #[tokio::test(flavor = "multi_thread")]
 async fn stale_client_syncs_with_stale_host() {
     for peer in [STALE, Freshness::Empty] {
@@ -816,7 +779,6 @@ async fn stale_client_syncs_with_stale_host() {
     assert!(matches!(end_of(join).await, SessionEnd::Stale));
 }
 
-/// Ruling C1b: a stale host serves an Empty Full host, and marks no full sync from it.
 #[tokio::test(flavor = "multi_thread")]
 async fn stale_host_serves_empty_host() {
     let dir = tempfile::tempdir().unwrap();
@@ -860,8 +822,6 @@ async fn stale_host_serves_empty_host() {
     assert!(!join.is_finished());
 }
 
-/// Ruling C1b: an Empty store that completes a round with a stale Full peer inherits its
-/// last full sync, so it is stale too (and keeps every own op unsynced).
 #[tokio::test(flavor = "multi_thread")]
 async fn empty_store_inherits_staleness_from_stale_peer() {
     let dir = tempfile::tempdir().unwrap();
@@ -890,10 +850,6 @@ async fn empty_store_inherits_staleness_from_stale_peer() {
     assert!(!join.is_finished());
 }
 
-/// A marker from a peer that last heard a `Hello` of ours from before a reset of this store
-/// (re-bootstrap) covers only what it believes we still hold: applying it would raise our
-/// vector over ops the reset deleted. The session ends instead, and the next one starts
-/// with a fresh `Hello`.
 #[tokio::test(flavor = "multi_thread")]
 async fn marker_after_reset_ends_session() {
     let dir = tempfile::tempdir().unwrap();
@@ -915,9 +871,6 @@ async fn marker_after_reset_ends_session() {
     assert_eq!(a.inner().version_vector().unwrap().get(&x), 0);
 }
 
-/// While re-bootstrapping (serving paused) a store rebuilds only from Fresh Full peers: a
-/// Stale or Empty Full peer's session ends before anything of it is applied, and its Done
-/// earns no pull credit. A client's `_mesh` is still taken.
 #[tokio::test(flavor = "multi_thread")]
 async fn rebuild_takes_data_only_from_fresh_full_peers() {
     for peer in [STALE, Freshness::Empty] {
@@ -950,8 +903,6 @@ async fn rebuild_takes_data_only_from_fresh_full_peers() {
     assert!(!join.is_finished());
 }
 
-/// Ruling C1e: a round with a Fresh client never makes an Empty store Fresh (it holds only
-/// `_mesh` from it); only the founder or a Fresh Full peer can.
 #[tokio::test(flavor = "multi_thread")]
 async fn empty_host_with_fresh_client_stays_empty() {
     let dir = tempfile::tempdir().unwrap();
@@ -968,8 +919,6 @@ async fn empty_host_with_fresh_client_stays_empty() {
     assert!(!join.is_finished());
 }
 
-/// Ruling C1e: a Fresh store that applies ops from a Stale peer in a completed round takes
-/// the peer's staleness (clamped), although it already had a sync time.
 #[tokio::test(flavor = "multi_thread")]
 async fn fresh_store_applying_stale_ops_turns_stale() {
     let dir = tempfile::tempdir().unwrap();
@@ -1017,10 +966,6 @@ async fn fresh_store_applying_stale_ops_turns_stale() {
     assert!(!join.is_finished());
 }
 
-/// Re-review 4: a stale store sends its (Stale) Hello before pausing; the reset runs; the
-/// peer's reply arrives after it. The session survived the rebuild, so serving under that
-/// Hello would make the peer take the rebuilt data as stale (taint, then a reset). The
-/// session restarts instead, without sending any op.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_serving_under_a_hello_from_before_a_reset() {
     let dir = tempfile::tempdir().unwrap();
@@ -1066,10 +1011,6 @@ async fn no_serving_under_a_hello_from_before_a_reset() {
     }
 }
 
-/// Re-review 5: a round begun before a reset (re-bootstrap) and completed after it records
-/// nothing in the reset store: here a Stale peer's round would otherwise make the empty
-/// store inherit staleness (`inherit_full_sync`), and a stale store under re-bootstrap
-/// turns every Fresh peer away (a stall).
 #[tokio::test(flavor = "multi_thread")]
 async fn round_spanning_a_reset_records_no_inheritance() {
     let dir = tempfile::tempdir().unwrap();
@@ -1096,8 +1037,6 @@ async fn round_spanning_a_reset_records_no_inheritance() {
     );
 }
 
-/// Re-review 5: as above, with ops from the Stale peer applied before the reset: their
-/// taint (`taint_full_sync`) belongs to the store that was reset and is dropped.
 #[tokio::test(flavor = "multi_thread")]
 async fn round_spanning_a_reset_records_no_taint() {
     let dir = tempfile::tempdir().unwrap();
@@ -1152,8 +1091,6 @@ async fn round_spanning_a_reset_records_no_taint() {
     assert!(!a.inner().is_stale().unwrap());
 }
 
-
-/// A re-invites client C as a host: `_mesh` lists C as a host too (host outranks client).
 async fn list_as_host(by: &Node, c: NodeId) {
     by.store()
         .set_add(MESH_NS, MEMBERS, member_bytes(&c, Role::Host).to_vec())
@@ -1175,7 +1112,6 @@ async fn wait_event(rx: &mut broadcast::Receiver<NodeEvent>, want: fn(&NodeEvent
     .expect("event in time");
 }
 
-/// Whether `rx` holds a `RebootstrapStarting` (drains what is queued).
 fn saw_starting(rx: &mut broadcast::Receiver<NodeEvent>) -> bool {
     let mut seen = false;
     while let Ok(ev) = rx.try_recv() {
@@ -1202,9 +1138,6 @@ async fn has_svc(n: &Node, count: usize) -> bool {
     true
 }
 
-/// Sub-spec 8a §3 role upgrade: a client whose effective role becomes Host re-bootstraps as
-/// Full (reset, full catch-up, own ops re-applied). Its scope and `role.json` flip only when
-/// that is done; then it holds the hosts' service data and writes outside `_mesh`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_upgraded_to_host_rebootstraps_full() {
     let d = dirs(3);
@@ -1279,9 +1212,6 @@ async fn client_upgraded_to_host_rebootstraps_full() {
     }
 }
 
-/// The upgrade must not depend on a live push: a client that was offline while it was
-/// re-invited as a host learns it from peers that already list it as a host (they serve
-/// it, scoped, while it still announces Partial) and then upgrades.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_upgraded_while_offline_learns_it_and_upgrades() {
     let d = dirs(3);
@@ -1320,9 +1250,6 @@ async fn client_upgraded_while_offline_learns_it_and_upgrades() {
     }
 }
 
-/// An upgrade interrupted right after its reset resumes as Full after a restart: it
-/// announces Full (else the hosts would serve it scoped and its rebuild would lack every
-/// other namespace) and ends with the hosts' data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn upgrade_resumes_as_full_after_a_crash() {
     let d = dirs(3);
@@ -1367,9 +1294,6 @@ async fn upgrade_resumes_as_full_after_a_crash() {
     }
 }
 
-/// A node listed both as a client and as a host is upgrading: it may still announce
-/// Partial (it is served scoped) or already Full. A node listed only as a host must
-/// announce Full, and one listed only as a client must announce Partial.
 #[tokio::test(flavor = "multi_thread")]
 async fn upgrading_peer_may_announce_either_scope() {
     let dir = tempfile::tempdir().unwrap();
@@ -1396,13 +1320,6 @@ async fn upgrading_peer_may_announce_either_scope() {
     }
 }
 
-// ---------------------------------------------------------------- Task 4 fix round 2 (R9)
-
-/// Ruling R9 (a): while the store is being rebuilt (reset done: a new epoch, serving
-/// paused), a stale store never ends a Fresh Full peer's session: the rebuild needs exactly
-/// those peers, so a stale time in the store being rebuilt cannot turn them all away.
-/// Before the reset (paused, no new epoch yet) such a peer still ends the session, so it
-/// restarts with a fresh `Hello` once the store is reset.
 #[tokio::test(flavor = "multi_thread")]
 async fn rebuilding_stale_store_keeps_a_fresh_full_peer() {
     let dir = tempfile::tempdir().unwrap();
@@ -1426,10 +1343,6 @@ async fn rebuilding_stale_store_keeps_a_fresh_full_peer() {
     assert!(!join.is_finished());
 }
 
-/// Ruling R9 (b): a round whose epoch check passed before a reset, but whose record lands
-/// after it, records nothing in the reset store: the epoch is checked inside the store call
-/// that writes, atomically with the reset. Here the Stale peer's round would otherwise make
-/// the emptied store inherit staleness (`inherit_full_sync`).
 #[tokio::test(flavor = "multi_thread")]
 async fn round_recorded_after_a_reset_records_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -1466,8 +1379,6 @@ async fn round_recorded_after_a_reset_records_nothing() {
     );
 }
 
-/// Review m1: the session-side "upgrade due" check needs an effective member, as the
-/// driver's does: a node listed as host and client but removed is not upgrading.
 #[tokio::test(flavor = "multi_thread")]
 async fn removed_node_is_not_upgrading() {
     let dir = tempfile::tempdir().unwrap();
@@ -1500,11 +1411,6 @@ async fn removed_node_is_not_upgrading() {
     assert!(!join.is_finished());
 }
 
-/// Ruling R10: a session that spans a reset never lets the peer's marker, computed
-/// against our pre-reset `Hello`, land in the emptied store. Here our post-reset `Hello` is
-/// sent (so the latest-Hello epoch guard alone would pass), and the peer, which has not
-/// read it yet, still serves from our old vector: an `Advertise` and then a `Covered`
-/// marker. Applied, it would jump `vv[B]` over ops the store never received.
 #[tokio::test(flavor = "multi_thread")]
 async fn marker_against_a_pre_reset_hello_never_lands() {
     let dir = tempfile::tempdir().unwrap();

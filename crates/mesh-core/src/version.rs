@@ -1,11 +1,3 @@
-//! The `meshnode/version` probe (8b spec §5.4): a member learns another member's product and
-//! protocol versions without a `sync/1` session, so a peer on an incompatible version shows
-//! as such instead of just offline.
-//!
-//! Wire: the dialer opens a bi-stream (sending nothing but its end) and the acceptor writes
-//! its [`PeerVersion`] as JSON (at most [`VERSION_MAX_BYTES`]) and finishes; the dialer reads
-//! it and closes. Mounted behind the membership [`crate::transport::Gate`] like `sync/1`.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,16 +14,10 @@ use tracing::debug;
 use crate::config::NodeConfig;
 use crate::transport::{ALPN_JOIN, ALPN_SYNC, SHUTDOWN};
 
-/// How long one probe exchange (after the dial) may take, on either side.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
-/// The TLS alert `no_application_protocol` (RFC 8446 §6; rustls `AlertDescription` 0x78).
 const TLS_NO_APPLICATION_PROTOCOL: u8 = 0x78;
 
-/// This build's version, as [`PeerVersion::current`] (a trait: `PeerVersion` lives in
-/// mesh-proto, which cannot see the store's schema).
 pub trait CurrentVersion {
-    /// `product` (from `NodeConfig::product_version`), the protocol versions of this build's
-    /// ALPN constants and `mesh_store::SCHEMA_VERSION`.
     fn current(product: &str) -> Self;
 }
 
@@ -53,7 +39,6 @@ impl CurrentVersion for PeerVersion {
     }
 }
 
-/// What this node reports: [`PeerVersion::current`], or a test's override.
 pub(crate) fn local_version(cfg: &NodeConfig) -> PeerVersion {
     #[allow(unused_mut)]
     let mut v = PeerVersion::current(&cfg.product_version);
@@ -64,7 +49,6 @@ pub(crate) fn local_version(cfg: &NodeConfig) -> PeerVersion {
     v
 }
 
-/// The ALPN this node serves and dials sync on: `ALPN_SYNC`, or a test's override.
 pub(crate) fn sync_alpn(cfg: &NodeConfig) -> Vec<u8> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(a) = &cfg.sync_alpn_override {
@@ -74,9 +58,6 @@ pub(crate) fn sync_alpn(cfg: &NodeConfig) -> Vec<u8> {
     ALPN_SYNC.to_vec()
 }
 
-/// Whether a dial failed because the peer offers none of the ALPNs asked for: its TLS stack
-/// refused the handshake with the `no_application_protocol` alert, which QUIC carries as the
-/// transport error code `0x100 | alert` (RFC 9001 §4.8) in the peer's CONNECTION_CLOSE.
 pub(crate) fn alpn_refused(e: &ConnectError) -> bool {
     let closed = match e {
         ConnectError::Connecting {
@@ -93,7 +74,6 @@ pub(crate) fn alpn_refused(e: &ConnectError) -> bool {
     )
 }
 
-/// Asks the member at `addr` for its version.
 pub(crate) async fn fetch(
     ep: &Endpoint,
     addr: EndpointAddr,
@@ -121,7 +101,6 @@ pub(crate) async fn fetch(
     r
 }
 
-/// Serves this node's version to members (behind the gate).
 #[derive(Debug, Clone)]
 pub(crate) struct VersionHandler {
     json: Arc<Vec<u8>>,

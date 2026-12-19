@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-#            apps/desktop/src-tauri/packaging/linux)
-#   Windows: the MSI (run from Git Bash)
-#   build-desktop-packages.sh
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,10 +36,8 @@ if [ "$platform" = linux ]; then
   ' "$TAURI_DIR/tauri.conf.json")"
 fi
 
-# 2. The app and its bundles.
 (cd "$TAURI_DIR" && cargo tauri build --bundles "$bundles" --config "$overlay")
 
-# 3. Artifact paths.
 app_target="${CARGO_TARGET_DIR:-$TAURI_DIR/target}"
 shopt -s nullglob
 case "$platform" in

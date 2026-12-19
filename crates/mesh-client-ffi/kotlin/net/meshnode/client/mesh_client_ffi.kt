@@ -6,6 +6,16 @@
 package net.meshnode.client
 
 // Common helper code.
+//
+// Ideally this would live in a separate .kt file where it can be unittested etc
+// in isolation, and perhaps even published as a re-useable package.
+//
+// However, it's important that the details of how this helper code works (e.g. the
+// way that different builtin types are passed across the FFI) exactly match what's
+// expected by the Rust code on the other side of the interface. In practice right
+// now that means coming from the exact some version of `uniffi` that was used to
+// compile the Rust component. The easiest way to ensure this is to bundle the Kotlin
+// helpers directly inline like we're doing here.
 
 import com.sun.jna.Library
 import com.sun.jna.IntegerType
@@ -29,12 +39,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
+// This is a helper for safely working with byte buffers returned from the Rust code.
+// A rust-owned buffer is represented by its capacity, its current length, and a
+// pointer to the underlying data.
 
 /**
  * @suppress
  */
 @Structure.FieldOrder("capacity", "len", "data")
 open class RustBuffer : Structure() {
+    // Note: `capacity` and `len` are actually `ULong` values, but JVM only supports signed values.
+    // When dealing with these fields, make sure to call `toULong()`.
     @JvmField var capacity: Long = 0
     @JvmField var len: Long = 0
     @JvmField var data: Pointer? = null
@@ -50,6 +65,7 @@ open class RustBuffer : Structure() {
 
     companion object {
         internal fun alloc(size: ULong = 0UL) = uniffiRustCall() { status ->
+            // Note: need to convert the size to a `Long` value to make this work with JVM.
             UniffiLib.INSTANCE.ffi_mesh_client_ffi_rustbuffer_alloc(size.toLong(), status)
         }.also {
             if(it.data == null) {
@@ -90,6 +106,7 @@ class RustBufferByReference : ByReference(16) {
      * Set the pointed-to `RustBuffer` to the given value.
      */
     fun setValue(value: RustBuffer.ByValue) {
+        // NOTE: The offsets are as they are in the C-like struct.
         val pointer = getPointer()
         pointer.setLong(0, value.capacity)
         pointer.setLong(8, value.len)
@@ -110,6 +127,11 @@ class RustBufferByReference : ByReference(16) {
     }
 }
 
+// This is a helper for safely passing byte references into the rust code.
+// It's not actually used at the moment, because there aren't many things that you
+// can take a direct pointer to in the JVM, and if we're going to copy something
+// then we might as well copy it into a `RustBuffer`. But it's here for API
+// completeness.
 
 @Structure.FieldOrder("len", "data")
 internal open class ForeignBytes : Structure() {
@@ -127,16 +149,34 @@ internal open class ForeignBytes : Structure() {
  * @suppress
  */
 public interface FfiConverter<KotlinType, FfiType> {
+    // Convert an FFI type to a Kotlin type
     fun lift(value: FfiType): KotlinType
 
+    // Convert an Kotlin type to an FFI type
     fun lower(value: KotlinType): FfiType
 
+    // Read a Kotlin type from a `ByteBuffer`
     fun read(buf: ByteBuffer): KotlinType
 
+    // Calculate bytes to allocate when creating a `RustBuffer`
+    //
+    // This must return at least as many bytes as the write() function will
+    // write. It can return more bytes than needed, for example when writing
+    // Strings we can't know the exact bytes needed until we the UTF-8
+    // encoding, so we pessimistically allocate the largest size possible (3
+    // bytes per codepoint).  Allocating extra bytes is not really a big deal
+    // because the `RustBuffer` is short-lived.
     fun allocationSize(value: KotlinType): ULong
 
+    // Write a Kotlin type to a `ByteBuffer`
     fun write(value: KotlinType, buf: ByteBuffer)
 
+    // Lower a value into a `RustBuffer`
+    //
+    // This method lowers a value into a `RustBuffer` rather than the normal
+    // FfiType.  It's used by the callback interface code.  Callback interface
+    // returns are always serialized into a `RustBuffer` regardless of their
+    // normal FFI type.
     fun lowerIntoRustBuffer(value: KotlinType): RustBuffer.ByValue {
         val rbuf = RustBuffer.alloc(allocationSize(value))
         try {
@@ -152,6 +192,10 @@ public interface FfiConverter<KotlinType, FfiType> {
         }
     }
 
+    // Lift a value from a `RustBuffer`.
+    //
+    // This here mostly because of the symmetry with `lowerIntoRustBuffer()`.
+    // It's currently only used by the `FfiConverterRustBuffer` class below.
     fun liftFromRustBuffer(rbuf: RustBuffer.ByValue): KotlinType {
         val byteBuf = rbuf.asByteBuffer()!!
         try {
@@ -175,6 +219,8 @@ public interface FfiConverterRustBuffer<KotlinType>: FfiConverter<KotlinType, Ru
     override fun lift(value: RustBuffer.ByValue) = liftFromRustBuffer(value)
     override fun lower(value: KotlinType) = lowerIntoRustBuffer(value)
 }
+// A handful of classes and functions to support the generated data structures.
+// This would be a good candidate for isolating in its own ffi-support lib.
 
 internal const val UNIFFI_CALL_SUCCESS = 0.toByte()
 internal const val UNIFFI_CALL_ERROR = 1.toByte()
@@ -221,7 +267,10 @@ interface UniffiRustCallStatusErrorHandler<E> {
 }
 
 // Helpers for calling Rust
+// In practice we usually need to be synchronized to call this safely, so it doesn't
+// synchronize itself
 
+// Call a rust function that returns a Result<>.  Pass in the Error class companion that corresponds to the Err
 private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler: UniffiRustCallStatusErrorHandler<E>, callback: (UniffiRustCallStatus) -> U): U {
     var status = UniffiRustCallStatus()
     val return_value = callback(status)
@@ -229,12 +278,16 @@ private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler
     return return_value
 }
 
+// Check UniffiRustCallStatus and throw an error if the call wasn't successful
 private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustCallStatusErrorHandler<E>, status: UniffiRustCallStatus) {
     if (status.isSuccess()) {
         return
     } else if (status.isError()) {
         throw errorHandler.lift(status.error_buf)
     } else if (status.isPanic()) {
+        // when the rust code sees a panic, it tries to construct a rustbuffer
+        // with the message.  but if that code panics, then it just sends back
+        // an empty buffer.
         if (status.error_buf.len > 0) {
             throw InternalException(FfiConverterString.lift(status.error_buf))
         } else {
@@ -257,6 +310,7 @@ object UniffiNullRustCallStatusErrorHandler: UniffiRustCallStatusErrorHandler<In
     }
 }
 
+// Call a rust function that returns a plain value
 private inline fun <U> uniffiRustCall(callback: (UniffiRustCallStatus) -> U): U {
     return uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
 }
@@ -293,6 +347,8 @@ internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
     }
 }
 // Map handles to objects
+//
+// This is used pass an opaque 64-bit handle representing a foreign object to the Rust code.
 internal class UniffiHandleMap<T: Any> {
     private val map = ConcurrentHashMap<Long, T>()
     private val counter = java.util.concurrent.atomic.AtomicLong(0)
@@ -300,6 +356,7 @@ internal class UniffiHandleMap<T: Any> {
     val size: Int
         get() = map.size
 
+    // Insert a new object into the handle map and get a handle for it
     fun insert(obj: T): Long {
         val handle = counter.getAndAdd(1)
         map.put(handle, obj)
@@ -311,11 +368,14 @@ internal class UniffiHandleMap<T: Any> {
         return map.get(handle) ?: throw InternalException("UniffiHandleMap.get: Invalid handle")
     }
 
+    // Remove an entry from the handlemap and get the Kotlin object back
     fun remove(handle: Long): T {
         return map.remove(handle) ?: throw InternalException("UniffiHandleMap: Invalid handle")
     }
 }
 
+// Contains loading, initialization code,
+// and the FFI Function declarations in a com.sun.jna.Library.
 @Synchronized
 private fun findLibraryName(componentName: String): String {
     val libOverride = System.getProperty("uniffi.component.$componentName.libraryOverride")
@@ -331,6 +391,7 @@ private inline fun <reified Lib : Library> loadIndirect(
     return Native.load<Lib>(findLibraryName(componentName), Lib::class.java)
 }
 
+// Define FFI callback types
 internal interface UniffiRustFutureContinuationCallback : com.sun.jna.Callback {
     fun callback(`data`: Long,`pollResult`: Byte,)
 }
@@ -701,8 +762,19 @@ internal open class UniffiVTableCallbackInterfaceMeshClientListener(
 
 
 
+// For large crates we prevent `MethodTooLargeException` (see #2340)
+// N.B. the name of the extension is very misleading, since it is 
+// rather `InterfaceTooLargeException`, caused by too many methods 
+// in the interface for large crates.
+//
+// By splitting the otherwise huge interface into two parts
 // * UniffiLib 
 // * IntegrityCheckingUniffiLib (this)
+// we allow for ~2x as many methods in the UniffiLib interface.
+// 
+// The `ffi_uniffi_contract_version` method and all checksum methods are put 
+// into `IntegrityCheckingUniffiLib` and these methods are called only once,
+// when the library is loaded.
 internal interface IntegrityCheckingUniffiLib : Library {
     // Integrity check functions only
     fun uniffi_mesh_client_ffi_checksum_method_meshclient_invite(
@@ -733,18 +805,40 @@ fun ffi_mesh_client_ffi_uniffi_contract_version(
 }
 
 // A JNA Library to expose the extern-C FFI definitions.
+// This is an implementation detail which will be called internally by the public API.
 internal interface UniffiLib : Library {
     companion object {
         internal val INSTANCE: UniffiLib by lazy {
             val componentName = "mesh_client_ffi"
+            // For large crates we prevent `MethodTooLargeException` (see #2340)
+            // N.B. the name of the extension is very misleading, since it is 
+            // rather `InterfaceTooLargeException`, caused by too many methods 
+            // in the interface for large crates.
+            //
+            // By splitting the otherwise huge interface into two parts
+            // * UniffiLib (this)
             // * IntegrityCheckingUniffiLib
+            // And all checksum methods are put into `IntegrityCheckingUniffiLib`
+            // we allow for ~2x as many methods in the UniffiLib interface.
+            // 
+            // Thus we first load the library with `loadIndirect` as `IntegrityCheckingUniffiLib`
+            // so that we can (optionally!) call `uniffiCheckApiChecksums`...
             loadIndirect<IntegrityCheckingUniffiLib>(componentName)
                 .also { lib: IntegrityCheckingUniffiLib ->
                     uniffiCheckContractApiVersion(lib)
                     uniffiCheckApiChecksums(lib)
                 }
+            // ... and then we load the library as `UniffiLib`
+            // N.B. we cannot use `loadIndirect` once and then try to cast it to `UniffiLib`
+            // => results in `java.lang.ClassCastException: com.sun.proxy.$Proxy cannot be cast to ...`
+            // error. So we must call `loadIndirect` twice. For crates large enough
+            // to trigger this issue, the performance impact is negligible, running on
+            // a macOS M1 machine the `loadIndirect` call takes ~50ms.
             val lib = loadIndirect<UniffiLib>(componentName)
+            // No need to check the contract version and checksums, since 
+            // we already did that with `IntegrityCheckingUniffiLib` above.
             uniffiCallbackInterfaceMeshClientListener.register(lib)
+            // Loading of library with integrity check done.
             lib
         }
         
@@ -897,7 +991,9 @@ fun ffi_mesh_client_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err:
 }
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
+    // Get the bindings contract version from our ComponentInterface
     val bindings_contract_version = 29
+    // Get the scaffolding contract version by calling the into the dylib
     val scaffolding_contract_version = lib.ffi_mesh_client_ffi_uniffi_contract_version()
     if (bindings_contract_version != scaffolding_contract_version) {
         throw RuntimeException("UniFFI contract version mismatch: try cleaning and rebuilding your project")
@@ -905,34 +1001,34 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_invite() != 2673.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_invite() != 50387.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_members() != 37234.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_members() != 34476.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_remove() != 50298.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_remove() != 36938.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_request() != 1796.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_request() != 57996.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_services() != 28523.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_services() != 5217.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_set_listener() != 53060.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_set_listener() != 456.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_shutdown() != 59474.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_shutdown() != 16960.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mesh_client_ffi_checksum_method_meshclient_status() != 25258.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mesh_client_ffi_checksum_constructor_meshclient_join() != 35375.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_constructor_meshclient_join() != 54735.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mesh_client_ffi_checksum_constructor_meshclient_open() != 31547.toShort()) {
+    if (lib.uniffi_mesh_client_ffi_checksum_constructor_meshclient_open() != 48871.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mesh_client_ffi_checksum_method_meshclientlistener_on_event() != 34093.toShort()) {
@@ -992,6 +1088,14 @@ internal suspend fun<T, F, E: kotlin.Exception> uniffiRustCallAsync(
 // Public interface members begin here.
 
 
+// Interface implemented by anything that can contain an object reference.
+//
+// Such types expose a `destroy()` method that must be called to cleanly
+// dispose of the contained objects. Failure to call this method may result
+// in memory leaks.
+//
+// The easiest way to ensure this method is called is to use the `.use`
+// helper method to execute a block and destroy the object at the end.
 interface Disposable {
     fun destroy()
     companion object {
@@ -1035,6 +1139,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         block(this)
     } finally {
         try {
+            // N.B. our implementation is on the nullable type `Disposable?`.
             this?.destroy()
         } catch (e: Throwable) {
             // swallow
@@ -1046,7 +1151,8 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
  *
  * @suppress
  * */
-object NoPointer
+object NoPointer// Magic number for the Rust proxy to call using the same mechanism as every other method,
+// to free the callback once it's dropped by Rust.
 internal const val IDX_CALLBACK_FREE = 0
 // Callback return codes
 internal const val UNIFFI_CALLBACK_SUCCESS = 0
@@ -1097,6 +1203,7 @@ interface UniffiCleaner {
     companion object
 }
 
+// The fallback Jna cleaner, which is available for both Android, and the JVM.
 private class UniffiJnaCleaner : UniffiCleaner {
     private val cleaner = com.sun.jna.internal.Cleaner.getCleaner()
 
@@ -1210,6 +1317,9 @@ public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
  * @suppress
  */
 public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
+    // Note: we don't inherit from FfiConverterRustBuffer, because we use a
+    // special encoding when lowering/lifting.  We can use `RustBuffer.len` to
+    // store our length and avoid writing it out to the buffer.
     override fun lift(value: RustBuffer.ByValue): String {
         try {
             val byteArr = ByteArray(value.len.toInt())
@@ -1228,6 +1338,7 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
     }
 
     fun toUtf8(value: String): ByteBuffer {
+        // Make sure we don't have invalid UTF-16, check for lone surrogates.
         return Charsets.UTF_8.newEncoder().run {
             onMalformedInput(CodingErrorAction.REPORT)
             encode(CharBuffer.wrap(value))
@@ -1236,11 +1347,16 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 
     override fun lower(value: String): RustBuffer.ByValue {
         val byteBuf = toUtf8(value)
+        // Ideally we'd pass these bytes to `ffi_bytebuffer_from_bytes`, but doing so would require us
+        // to copy them into a JNA `Memory`. So we might as well directly copy them into a `RustBuffer`.
         val rbuf = RustBuffer.alloc(byteBuf.limit().toULong())
         rbuf.asByteBuffer()!!.put(byteBuf)
         return rbuf
     }
 
+    // We aren't sure exactly how many bytes our string will be once it's UTF-8
+    // encoded.  Allocate 3 bytes per UTF-16 code unit which will always be
+    // enough.
     override fun allocationSize(value: String): ULong {
         val sizeForLength = 4UL
         val sizeForString = value.length.toULong() * 3UL
@@ -1274,57 +1390,118 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 }
 
 
+// This template implements a class for working with a Rust struct via a Pointer/Arc<T>
+// to the live Rust struct on the other side of the FFI.
+//
+// Each instance implements core operations for working with the Rust `Arc<T>` and the
+// Kotlin Pointer to work with the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque pointer to the underlying Rust struct.
+//     Method calls need to read this pointer from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its pointer should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the pointer, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the pointer, but is interrupted
+//      before it can pass the pointer over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read pointer value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
 
 
-/**
- * A client-role member of a mesh (see the `mesh-client` crate). Create it with `join`
- * (first run) or `open` (later runs, same directory); call `shutdown` when done.
- *
- * `shutdown` releases the directory before it returns, ends calls in flight with
- * `Closed`, and every later call fails with `Closed`. An object dropped (collected)
- * without `shutdown` is stopped in the background; reopening its directory meanwhile
- * fails with `AlreadyOpen`.
- */
 public interface MeshClientInterface {
     
-    /**
-     * A single-use invite ticket for `role`, valid for `ttl_secs` seconds.
-     */
     suspend fun `invite`(`role`: MeshRole, `ttlSecs`: kotlin.ULong): kotlin.String
     
-    /**
-     * Every member, this client included.
-     */
     fun `members`(): List<MeshMember>
     
-    /**
-     * Removes member `id` (hex, as `members()` lists it) from the mesh.
-     */
     suspend fun `remove`(`id`: kotlin.String)
     
-    /**
-     * Sends `req` to `service` on the nearest online host that runs it (trying the next
-     * on failure). The host's response is returned as it is, `4xx`/`5xx` included; a
-     * request that cannot be built (bad method, header or path) gets a local `400`.
-     */
     suspend fun `request`(`service`: kotlin.String, `req`: MeshRequest): MeshResponse
     
-    /**
-     * Every deployed service, with the hosts its placement selects.
-     */
     fun `services`(): List<MeshService>
     
-    /**
-     * Delivers this client's events to `listener` from now on, replacing any earlier
-     * listener. Delivery ends at `shutdown` (an `on_event` already running then is not
-     * interrupted and may outlast it).
-     */
     fun `setListener`(`listener`: MeshClientListener)
     
-    /**
-     * Stops the client and releases its directory, which can be opened again once this
-     * returns. Calls in flight end with `Closed`. Idempotent.
-     */
     suspend fun `shutdown`()
     
     fun `status`(): MeshStatus
@@ -1332,15 +1509,6 @@ public interface MeshClientInterface {
     companion object
 }
 
-/**
- * A client-role member of a mesh (see the `mesh-client` crate). Create it with `join`
- * (first run) or `open` (later runs, same directory); call `shutdown` when done.
- *
- * `shutdown` releases the directory before it returns, ends calls in flight with
- * `Closed`, and every later call fails with `Closed`. An object dropped (collected)
- * without `shutdown` is stopped in the background; reopening its directory meanwhile
- * fails with `AlreadyOpen`.
- */
 open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
 {
 
@@ -1367,8 +1535,10 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     private val callCounter = AtomicLong(1)
 
     override fun destroy() {
+        // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
         if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
             if (this.callCounter.decrementAndGet() == 0L) {
                 cleanable.clean()
             }
@@ -1381,6 +1551,8 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     }
 
     internal inline fun <R> callWithPointer(block: (ptr: Pointer) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
         do {
             val c = this.callCounter.get()
             if (c == 0L) {
@@ -1390,15 +1562,19 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
                 throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
             }
         } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the pointer being freed concurrently.
         try {
             return block(this.uniffiClonePointer())
         } finally {
+            // This decrement always matches the increment we performed above.
             if (this.callCounter.decrementAndGet() == 0L) {
                 cleanable.clean()
             }
         }
     }
 
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
     private class UniffiCleanAction(private val pointer: Pointer?) : Runnable {
         override fun run() {
             pointer?.let { ptr ->
@@ -1416,9 +1592,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     }
 
     
-    /**
-     * A single-use invite ticket for `role`, valid for `ttl_secs` seconds.
-     */
     @Throws(MeshClientException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `invite`(`role`: MeshRole, `ttlSecs`: kotlin.ULong) : kotlin.String {
@@ -1440,9 +1613,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     }
 
     
-    /**
-     * Every member, this client included.
-     */
     @Throws(MeshClientException::class)override fun `members`(): List<MeshMember> {
             return FfiConverterSequenceTypeMeshMember.lift(
     callWithPointer {
@@ -1456,9 +1626,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     
 
     
-    /**
-     * Removes member `id` (hex, as `members()` lists it) from the mesh.
-     */
     @Throws(MeshClientException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `remove`(`id`: kotlin.String) {
@@ -1481,11 +1648,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     }
 
     
-    /**
-     * Sends `req` to `service` on the nearest online host that runs it (trying the next
-     * on failure). The host's response is returned as it is, `4xx`/`5xx` included; a
-     * request that cannot be built (bad method, header or path) gets a local `400`.
-     */
     @Throws(MeshClientException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `request`(`service`: kotlin.String, `req`: MeshRequest) : MeshResponse {
@@ -1507,9 +1669,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     }
 
     
-    /**
-     * Every deployed service, with the hosts its placement selects.
-     */
     @Throws(MeshClientException::class)override fun `services`(): List<MeshService> {
             return FfiConverterSequenceTypeMeshService.lift(
     callWithPointer {
@@ -1523,11 +1682,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     
 
     
-    /**
-     * Delivers this client's events to `listener` from now on, replacing any earlier
-     * listener. Delivery ends at `shutdown` (an `on_event` already running then is not
-     * interrupted and may outlast it).
-     */
     @Throws(MeshClientException::class)override fun `setListener`(`listener`: MeshClientListener)
         = 
     callWithPointer {
@@ -1540,10 +1694,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     
 
     
-    /**
-     * Stops the client and releases its directory, which can be opened again once this
-     * returns. Calls in flight end with `Closed`. Idempotent.
-     */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `shutdown`() {
         return uniffiRustCallAsync(
@@ -1582,10 +1732,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     
     companion object {
         
-    /**
-     * Joins the mesh of a client invite `ticket`, keeping the new identity in `dir`
-     * (created if needed). See `mesh_client::MeshClient::join`.
-     */
     @Throws(MeshClientException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
      suspend fun `join`(`dir`: kotlin.String, `ticket`: kotlin.String, `options`: MeshClientOptions) : MeshClient {
@@ -1602,9 +1748,6 @@ open class MeshClient: Disposable, AutoCloseable, MeshClientInterface
     }
 
         
-    /**
-     * Opens the client joined earlier in `dir`. See `mesh_client::MeshClient::open`.
-     */
     @Throws(MeshClientException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
      suspend fun `open`(`dir`: kotlin.String, `options`: MeshClientOptions) : MeshClient {
@@ -1639,34 +1782,25 @@ public object FfiConverterTypeMeshClient: FfiConverter<MeshClient, Pointer> {
     }
 
     override fun read(buf: ByteBuffer): MeshClient {
+        // The Rust code always writes pointers as 8 bytes, and will
+        // fail to compile if they don't fit.
         return lift(Pointer(buf.getLong()))
     }
 
     override fun allocationSize(value: MeshClient) = 8UL
 
     override fun write(value: MeshClient, buf: ByteBuffer) {
+        // The Rust code always expects pointers written as 8 bytes,
+        // and will fail to compile if they don't fit.
         buf.putLong(Pointer.nativeValue(lower(value)))
     }
 }
 
 
 
-/**
- * How a client presents itself, and how long a request may take.
- */
 data class MeshClientOptions (
-    /**
-     * The member name others see.
-     */
     var `name`: kotlin.String = "mesh-client", 
-    /**
-     * The platform others see; empty means this OS (`"android"` on Android).
-     */
     var `platform`: kotlin.String = "", 
-    /**
-     * Bound on a whole `request` call, every attempt included; 0 is refused
-     * (`InvalidArgument`).
-     */
     var `requestTimeoutMs`: kotlin.ULong = 30000uL
 ) {
     
@@ -1700,9 +1834,6 @@ public object FfiConverterTypeMeshClientOptions: FfiConverterRustBuffer<MeshClie
 
 
 
-/**
- * One HTTP header. A response header value that is not UTF-8 is converted lossily.
- */
 data class MeshHeader (
     var `name`: kotlin.String, 
     var `value`: kotlin.String
@@ -1735,26 +1866,11 @@ public object FfiConverterTypeMeshHeader: FfiConverterRustBuffer<MeshHeader> {
 
 
 
-/**
- * A mesh member, as this client sees it.
- */
 data class MeshMember (
-    /**
-     * The node id, in hex (what `remove` takes).
-     */
     var `id`: kotlin.String, 
-    /**
-     * Empty until the member's info has replicated.
-     */
     var `name`: kotlin.String, 
     var `role`: MeshRole, 
-    /**
-     * Empty until the member's info has replicated.
-     */
     var `platform`: kotlin.String, 
-    /**
-     * A session runs with it (always true for this client itself).
-     */
     var `online`: kotlin.Boolean, 
     var `rttMs`: kotlin.ULong?
 ) {
@@ -1798,9 +1914,6 @@ public object FfiConverterTypeMeshMember: FfiConverterRustBuffer<MeshMember> {
 
 
 
-/**
- * An HTTP request for a service. `path` is the path and query (`/a/b?c=d`).
- */
 data class MeshRequest (
     var `method`: kotlin.String, 
     var `path`: kotlin.String, 
@@ -1841,9 +1954,6 @@ public object FfiConverterTypeMeshRequest: FfiConverterRustBuffer<MeshRequest> {
 
 
 
-/**
- * A host's HTTP response (or one answered locally: `400`, `413`, `414`, `431`).
- */
 data class MeshResponse (
     var `status`: kotlin.UShort, 
     var `headers`: List<MeshHeader>, 
@@ -1880,18 +1990,9 @@ public object FfiConverterTypeMeshResponse: FfiConverterRustBuffer<MeshResponse>
 
 
 
-/**
- * A deployed service.
- */
 data class MeshService (
     var `name`: kotlin.String, 
-    /**
-     * `"wasm"` or `"static"`.
-     */
     var `kind`: kotlin.String, 
-    /**
-     * Node ids (hex) of the hosts its placement selects, online or not.
-     */
     var `hosts`: List<kotlin.String>
 ) {
     
@@ -1925,29 +2026,11 @@ public object FfiConverterTypeMeshService: FfiConverterRustBuffer<MeshService> {
 
 
 
-/**
- * A snapshot of the client's state.
- */
 data class MeshStatus (
-    /**
-     * The mesh id, in hex.
-     */
     var `mesh`: kotlin.String, 
-    /**
-     * This client's node id, in hex.
-     */
     var `id`: kotlin.String, 
-    /**
-     * Hosts this client has a live session with.
-     */
     var `onlineHosts`: kotlin.UInt, 
-    /**
-     * A sync round has completed since this client started.
-     */
     var `firstSyncDone`: kotlin.Boolean, 
-    /**
-     * This client has been removed from the mesh.
-     */
     var `removed`: kotlin.Boolean
 ) {
     
@@ -1989,73 +2072,30 @@ public object FfiConverterTypeMeshStatus: FfiConverterRustBuffer<MeshStatus> {
 
 
 
-/**
- * Why a [`crate::MeshClient`] call failed: `mesh_client::ClientError`, plus the
- * FFI's own `InvalidArgument`, `Closed` and `NotInitialised`. Kotlin gets the sealed
- * `MeshClientException` (`MeshClientException.InvalidTicket` etc.) whose `message` is
- * this error's text.
- */
 sealed class MeshClientException(message: String): kotlin.Exception(message) {
         
-    /**
-     * The ticket is not a valid client invite: unreadable, for another role, expired,
-     * already used, or refused by the inviter.
-     */
         class InvalidTicket(message: String) : MeshClientException(message)
         
-    /**
-     * `join` into a directory that already holds a joined node.
-     */
         class AlreadyJoined(message: String) : MeshClientException(message)
         
-    /**
-     * `open` on a directory that holds no joined client.
-     */
         class NotJoined(message: String) : MeshClientException(message)
         
-    /**
-     * Another client has this directory open (or one dropped and still stopping).
-     */
         class AlreadyOpen(message: String) : MeshClientException(message)
         
-    /**
-     * This client has been removed from the mesh.
-     */
         class Removed(message: String) : MeshClientException(message)
         
-    /**
-     * No host could be reached (for `join`: the inviter).
-     */
         class NoHost(message: String) : MeshClientException(message)
         
-    /**
-     * A host was reached but did not answer in time, or the request took longer than
-     * the options' `requestTimeoutMs`.
-     */
         class Timeout(message: String) : MeshClientException(message)
         
         class Io(message: String) : MeshClientException(message)
         
-    /**
-     * Anything else, a panic in the library included.
-     */
         class Internal(message: String) : MeshClientException(message)
         
-    /**
-     * An argument that cannot be used (a node id that is not 64 hex digits, a
-     * `requestTimeoutMs` of 0).
-     */
         class InvalidArgument(message: String) : MeshClientException(message)
         
-    /**
-     * The client has been shut down (or is shutting down).
-     */
         class Closed(message: String) : MeshClientException(message)
         
-    /**
-     * Android: `MeshClientAndroid.init(context)` has not run, or failed (the message says
-     * why).
-     */
         class NotInitialised(message: String) : MeshClientException(message)
         
 
@@ -2142,38 +2182,20 @@ public object FfiConverterTypeMeshClientError : FfiConverterRustBuffer<MeshClien
                 buf.putInt(12)
                 Unit
             }
-        }.let { }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 
 }
 
 
 
-/**
- * What a `MeshClientListener` is told.
- */
 
 enum class MeshEvent {
     
-    /**
-     * Read `members()` again.
-     */
     MEMBERS_CHANGED,
-    /**
-     * Read `services()` again.
-     */
     SERVICES_CHANGED,
-    /**
-     * This client was removed from the mesh; every call fails with `Removed` from now on.
-     */
     REMOVED,
-    /**
-     * At least one host is online again.
-     */
     ONLINE,
-    /**
-     * No host is online any more.
-     */
     OFFLINE;
     companion object
 }
@@ -2232,10 +2254,6 @@ public object FfiConverterTypeMeshRole: FfiConverterRustBuffer<MeshRole> {
 
 
 
-/**
- * Receives a client's events. `on_event` is called on a library thread, one event at a
- * time; it should return quickly and must not block on this client's calls.
- */
 public interface MeshClientListener {
     
     fun `onEvent`(`event`: MeshEvent)
@@ -2245,6 +2263,7 @@ public interface MeshClientListener {
 
 
 
+// Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceMeshClientListener {
     internal object `onEvent`: UniffiCallbackInterfaceMeshClientListenerMethod0 {
         override fun callback(`uniffiHandle`: Long,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
@@ -2270,6 +2289,7 @@ internal object uniffiCallbackInterfaceMeshClientListener {
         uniffiFree,
     )
 
+    // Registers the foreign callback with the Rust side.
     // This method is generated for each callback interface.
     internal fun register(lib: UniffiLib) {
         lib.uniffi_mesh_client_ffi_fn_init_callback_vtable_meshclientlistener(vtable)

@@ -1,5 +1,3 @@
-//! The admin endpoint as a Unix domain socket, protected by its file mode and group.
-
 use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -18,16 +16,9 @@ pub(crate) struct Listener {
     path: PathBuf,
 }
 
-/// Distinguishes concurrent binds in one process.
 static BIND_SEQ: AtomicU32 = AtomicU32::new(0);
 
 impl Listener {
-    /// Binds the socket, replacing a stale socket file nobody answers on;
-    /// [`AdminError::InUse`] if another server answers there or wins a race for the path.
-    ///
-    /// The socket is bound inside a fresh `0700` directory, given its mode and group
-    /// there, and only then linked to `path`, so it is never reachable with looser
-    /// permissions. The link does not replace an existing file.
     pub(crate) fn bind(path: &Path, access: &Access) -> Result<Listener, AdminError> {
         let in_use = || AdminError::InUse(path.display().to_string());
         if let Ok(meta) = std::fs::symlink_metadata(path) {
@@ -89,9 +80,6 @@ impl Drop for Listener {
     }
 }
 
-/// Whether a server listens on the socket at `path`. The probe connects without
-/// blocking: a Unix-socket connect either completes, is refused (nobody listens: a stale
-/// file), or would block only because a live listener's backlog is full.
 fn probe_live(path: &Path) -> io::Result<bool> {
     let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     let bytes = path.as_os_str().as_bytes();
@@ -134,7 +122,6 @@ fn probe_live(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Mode `0600`, or `0660` with the socket's group set to `group`.
 fn restrict(path: &Path, access: &Access) -> Result<(), AdminError> {
     let mode = match access {
         Access::CurrentUserOnly => 0o600,
@@ -180,8 +167,6 @@ fn group_id(name: &str) -> Result<u32, AdminError> {
     }
 }
 
-/// Connects to the socket; a missing socket or one nobody listens on is
-/// [`AdminError::NotRunning`].
 pub(crate) async fn connect(path: &Path) -> Result<AdminStream, AdminError> {
     match UnixStream::connect(path).await {
         Ok(s) => Ok(Box::new(s)),

@@ -1,5 +1,3 @@
-//! Node / mesh identifiers.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Serialize, Deserialize)]
@@ -9,7 +7,6 @@ pub struct MeshId(pub [u8; 32]);
 pub struct NodeId(pub [u8; 32]);
 
 impl NodeId {
-    /// First 10 lowercase hex chars of the id.
     pub fn short(&self) -> String {
         use std::fmt::Write;
         let mut s = String::with_capacity(10);
@@ -20,7 +17,6 @@ impl NodeId {
     }
 }
 
-/// Opaque serialized transport address of a node.
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Serialize, Deserialize)]
 pub struct NodeAddrBytes(pub Vec<u8>);
 

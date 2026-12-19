@@ -1,5 +1,3 @@
-//! `join/1` protocol messages and the mesh genesis.
-
 use crate::ProtoError;
 use crate::ids::{MeshId, NodeAddrBytes, NodeId};
 use crate::op::stash_error;
@@ -14,7 +12,6 @@ pub const MAX_ADDR: usize = 2048;
 
 const MESH_DOMAIN: &[u8] = b"meshnode/mesh/1";
 
-/// Founding record of a mesh; its hash is the [`MeshId`].
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub struct MeshGenesis {
     pub founder: NodeId,
@@ -31,7 +28,6 @@ impl MeshGenesis {
     }
 }
 
-/// Self-reported member details. Deserialization validates limits.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "RawMemberInfo")]
 pub struct MemberInfo {
@@ -84,7 +80,6 @@ pub struct RemovalRecord {
     pub cutoff_seq: u64,
 }
 
-/// `info` is validated by its own deserialization, so decoding a request enforces its limits.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub struct JoinRequest {
     pub mesh: MeshId,
@@ -108,7 +103,6 @@ pub enum RefuseReason {
     InviterUnavailable,
 }
 
-/// Deserialization validates limits.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "RawJoinResponse")]
 pub enum JoinResponse {

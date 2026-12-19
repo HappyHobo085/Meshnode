@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RestartPolicyTest {
-  /** The expected decision, written out per row rather than re-deriving the formula. */
   private val table: List<Triple<Trigger, Pair<Boolean, Boolean>, Boolean>> = listOf(
     Triple(Trigger.BOOT, false to false, true),
     Triple(Trigger.BOOT, false to true, false),

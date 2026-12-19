@@ -1,9 +1,3 @@
-//! The Windows service (spec §6.4): installed with the service control manager (SCM) as
-//! `meshnode`, running `%ProgramFiles%\Meshnode\meshd.exe run --service --data <data>` as
-//! `NT AUTHORITY\LocalService`; and the service side of `meshd run --service`, which enters
-//! the service dispatcher, reports its state to the SCM and maps a service stop to the
-//! daemon's orderly shutdown.
-
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
@@ -51,36 +45,22 @@ use super::{
 };
 use crate::{Daemon, DaemonError, MeshdConfig, logging};
 
-/// The service's display name.
 pub const DISPLAY_NAME: &str = "Meshnode";
-/// The account the service runs as.
 pub const ACCOUNT: &str = r"NT AUTHORITY\LocalService";
-/// The data directory's owner (Administrators) and DACL: full control for LocalService and
-/// Administrators only, not inherited from `%ProgramData%`.
 pub const DATA_DIR_SDDL: &str = "O:BAD:P(A;OICI;FA;;;LS)(A;OICI;FA;;;BA)";
-/// Restarts after a failure, and the delay before each.
 pub const RESTARTS: usize = 3;
 pub const RESTART_DELAY: Duration = Duration::from_secs(5);
-/// When the failure count goes back to zero.
 const FAILURE_RESET: Duration = Duration::from_secs(24 * 3600);
-/// How long the SCM should wait for a start (opening the node) and for a stop (the
-/// daemon's shutdown takes at most 20 s).
 const START_WAIT_HINT: Duration = Duration::from_secs(15);
-/// While the daemon starts, the start checkpoint advances this often.
 const START_CHECKPOINT_EVERY: Duration = Duration::from_secs(5);
 pub const STOP_WAIT_HINT: Duration = Duration::from_secs(25);
-/// How long `stop` and `uninstall` wait for the service to stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(250);
 
-
-/// `<Program Files>\Meshnode`, where the binary is installed (from the known folder, not
-/// the environment).
 pub fn install_dir() -> io::Result<PathBuf> {
     Ok(known_folder(&FOLDERID_ProgramFiles)?.join("Meshnode"))
 }
 
-/// `<ProgramData>\meshnode`, the default data directory (from the known folder).
 pub fn default_data_dir() -> io::Result<PathBuf> {
     Ok(known_folder(&FOLDERID_ProgramData)?.join("meshnode"))
 }
@@ -104,18 +84,12 @@ fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     result
 }
 
-/// The data directory in the service's command line (`… --data <dir>`, quoted as the SCM
-/// stores it); `None` when there is none.
 pub fn data_dir_from_command_line(command_line: &str) -> Option<PathBuf> {
     let args = split_command_line(command_line);
     let i = args.iter().position(|a| a == "--data")?;
     args.get(i + 1).map(PathBuf::from)
 }
 
-/// Splits a command line by the Microsoft C runtime's rules: whitespace separates
-/// arguments outside double quotes; `2n` backslashes before a quote are `n` backslashes
-/// and the quote toggles quoting, `2n + 1` are `n` backslashes and a literal quote;
-/// other backslashes are literal.
 fn split_command_line(line: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut chars = line.chars().peekable();
@@ -159,8 +133,6 @@ fn split_command_line(line: &str) -> Vec<String> {
     args
 }
 
-/// The service's registration for the installed binary `exe` and the data directory
-/// `data`.
 pub fn service_info(exe: &Path, data: &Path) -> ServiceInfo {
     ServiceInfo {
         name: SERVICE_NAME.into(),
@@ -181,7 +153,6 @@ pub fn service_info(exe: &Path, data: &Path) -> ServiceInfo {
     }
 }
 
-/// Restart three times, 5 s after each failure.
 pub fn failure_actions() -> ServiceFailureActions {
     ServiceFailureActions {
         reset_period: ServiceFailureResetPeriod::After(FAILURE_RESET),
@@ -197,7 +168,6 @@ pub fn failure_actions() -> ServiceFailureActions {
     }
 }
 
-/// The SCM's state of an installed service, as `service status` reports it.
 pub fn status_of(state: ServiceState) -> ServiceStatus {
     match state {
         ServiceState::Running => ServiceStatus::Running,
@@ -222,13 +192,11 @@ fn os_error(code: u32) -> io::Error {
     io::Error::from_raw_os_error(code as i32)
 }
 
-
 fn manager(access: ServiceManagerAccess) -> Result<ServiceManager, ServiceError> {
     ServiceManager::local_computer(None::<&str>, access)
         .map_err(scm_err("connecting to the service control manager"))
 }
 
-/// The installed service, or `None` when there is none.
 fn open(manager: &ServiceManager, access: ServiceAccess) -> Result<Option<Service>, ServiceError> {
     match manager.open_service(SERVICE_NAME, access) {
         Ok(s) => Ok(Some(s)),
@@ -307,8 +275,6 @@ fn program_files_dir() -> Result<PathBuf, ServiceError> {
     install_dir().map_err(io_err("finding the Program Files folder"))
 }
 
-/// Copies the running executable to `<Program Files>\Meshnode\meshd.exe`, unless it is
-/// that file, and returns the installed path.
 fn install_binary() -> Result<PathBuf, ServiceError> {
     let dir = program_files_dir()?;
     let target = dir.join("meshd.exe");
@@ -329,19 +295,10 @@ fn same_file(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Prepares the data directory with [`DATA_DIR_SDDL`].
 fn protect_data_dir(data: &Path) -> Result<(), ServiceError> {
     prepare_data_dir(data, DATA_DIR_SDDL)
 }
 
-/// Creates the data directory if needed and secures it before anything is written there:
-/// - a junction or symbolic link at its path is refused (it could point the service, and
-///   the DACL change, at another directory);
-/// - its owner and protected DACL are set from `sddl`, so `%ProgramData%`'s inherited
-///   entries are dropped;
-/// - everything already inside is reset to the owner and to only the directory's
-///   inherited entries (`TreeSetNamedSecurityInfoW` with `TREE_SEC_INFO_RESET`), so explicit
-///   entries placed there beforehand are removed.
 fn prepare_data_dir(data: &Path, sddl: &str) -> Result<(), ServiceError> {
     refuse_link(data)?;
     std::fs::create_dir_all(data).map_err(io_err(format!("creating {}", data.display())))?;
@@ -352,8 +309,6 @@ fn prepare_data_dir(data: &Path, sddl: &str) -> Result<(), ServiceError> {
     )))
 }
 
-/// Refuses a reparse point (junction, symbolic link) or a non-directory at `path`; a
-/// missing path is fine.
 fn refuse_link(path: &Path) -> Result<(), ServiceError> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 => {
@@ -372,7 +327,6 @@ fn refuse_link(path: &Path) -> Result<(), ServiceError> {
     }
 }
 
-/// Sets the owner and the protected DACL of `sddl` on `path` and resets everything inside.
 fn set_tree_security(path: &Path, sddl: &str) -> io::Result<()> {
     let sddl = wide(sddl);
     let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
@@ -429,7 +383,6 @@ fn set_tree_security(path: &Path, sddl: &str) -> io::Result<()> {
     result
 }
 
-/// What is installed, read back from the SCM's command line for the service.
 pub fn installed() -> Result<Installed, ServiceError> {
     let scm = manager(ServiceManagerAccess::CONNECT)?;
     let command_line = match open(&scm, ServiceAccess::QUERY_CONFIG)? {
@@ -461,8 +414,6 @@ pub fn uninstall() -> Result<(), ServiceError> {
     remove_binary()
 }
 
-/// Removes the installed binary and its directory — unless this process runs from it
-/// (Windows cannot delete a running executable); it is then left in place.
 fn remove_binary() -> Result<(), ServiceError> {
     let dir = program_files_dir()?;
     let target = dir.join("meshd.exe");
@@ -498,7 +449,6 @@ pub fn stop() -> Result<(), ServiceError> {
     stop_and_wait(&service)
 }
 
-/// Asks the service to stop (unless it is stopped) and waits until it is.
 fn stop_and_wait(service: &Service) -> Result<(), ServiceError> {
     let query = || {
         service
@@ -553,13 +503,9 @@ pub fn status() -> Result<ServiceStatus, ServiceError> {
     Ok(status_of(state))
 }
 
-
-/// What the service does with a control from the SCM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlReply {
-    /// Begin the daemon's orderly shutdown.
     Stop,
-    /// Acknowledge (the SCM asks for the current status).
     Acknowledge,
     NotImplemented,
 }
@@ -574,9 +520,6 @@ pub fn control_reply(control: &ServiceControl) -> ControlReply {
     }
 }
 
-/// The status reported to the SCM in `state`: while running it accepts stop and system
-/// shutdown; pending states carry a wait hint and `checkpoint` (at least 1; it must grow
-/// while a long start goes on). Other states report checkpoint 0.
 pub fn reported_status(
     state: ServiceState,
     exit_code: ServiceExitCode,
@@ -606,7 +549,6 @@ pub fn reported_status(
     }
 }
 
-/// What `service_main` needs, set before entering the dispatcher.
 struct ServiceContext {
     data: PathBuf,
     runtime: tokio::runtime::Handle,
@@ -616,9 +558,6 @@ static CONTEXT: OnceLock<ServiceContext> = OnceLock::new();
 
 windows_service::define_windows_service!(ffi_service_main, service_main);
 
-/// `meshd run --service`: hands this thread to the SCM's service dispatcher, which runs
-/// the service on its own thread (driving the daemon on `runtime`) and returns when the
-/// service has stopped. Fails when the process was not started by the SCM.
 pub fn run_dispatcher(data: PathBuf, runtime: tokio::runtime::Handle) -> Result<(), ServiceError> {
     if CONTEXT.set(ServiceContext { data, runtime }).is_err() {
         return Err(ServiceError::Failed(
@@ -761,7 +700,6 @@ fn service_main(_arguments: Vec<OsString>) {
     }
 }
 
-/// The text of a panic's payload.
 pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
@@ -772,8 +710,6 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-
-/// Whether this process's token is elevated (an Administrator past UAC).
 pub fn token_is_elevated() -> bool {
     with_token(|token| {
         let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
@@ -795,9 +731,6 @@ pub fn token_is_elevated() -> bool {
     .unwrap_or(false)
 }
 
-/// The string SID of the user this process runs as. Under an elevated prompt this is the
-/// account that elevated (the same user after a UAC consent prompt; another
-/// administrator's account when that one's credentials were entered).
 pub fn current_user_sid() -> io::Result<String> {
     with_token(|token| {
         let mut len = 0u32;
@@ -813,8 +746,6 @@ pub fn current_user_sid() -> io::Result<String> {
     })
 }
 
-/// The string SID of the user account `account` (`DOMAIN\\user`, `user` or a UPN), by
-/// `LookupAccountNameW`. Only a user account resolves; a group or alias is an error.
 pub fn account_sid(account: &str) -> io::Result<String> {
     let name = wide(account);
     let mut sid_len = 0u32;
@@ -859,7 +790,6 @@ pub fn account_sid(account: &str) -> io::Result<String> {
     sid_string(sid.as_mut_ptr().cast())
 }
 
-/// Runs `f` with this process's token, open for querying.
 fn with_token<T>(f: impl FnOnce(HANDLE) -> io::Result<T>) -> io::Result<T> {
     let mut token: HANDLE = std::ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
@@ -884,7 +814,6 @@ fn sid_string(sid: PSID) -> io::Result<String> {
     Ok(s)
 }
 
-/// A NUL-terminated UTF-16 string.
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -1038,16 +967,12 @@ mod tests {
             .unwrap();
     }
 
-    /// [`DATA_DIR_SDDL`]'s entries plus this test's own user (as owner too, which a
-    /// non-elevated process may set), so the test can work in and clean up its temp dir.
     fn test_sddl() -> (String, String) {
         let me = current_user_sid().unwrap();
         let dacl = DATA_DIR_SDDL.strip_prefix("O:BA").unwrap();
         (format!("O:{me}{dacl}(A;OICI;FA;;;{me})"), me)
     }
 
-    /// How SDDL writes a local account's SID: the machine's built-in Administrator (RID 500,
-    /// the account CI runners use) and Guest (RID 501) print as the aliases `LA` and `LG`.
     fn sddl_token(sid: &str) -> &str {
         if sid.starts_with("S-1-5-21-") && sid.ends_with("-500") {
             "LA"
@@ -1132,7 +1057,6 @@ mod tests {
         assert!(prepare_data_dir(&file, &sddl).is_err());
     }
 
-    /// Replaces a file's DACL (protected) without touching anything else.
     fn set_file_dacl(path: &Path, sddl: &str) {
         use windows_sys::Win32::Security::Authorization::SetNamedSecurityInfoW;
         let w = wide(sddl);
@@ -1168,7 +1092,6 @@ mod tests {
         }
     }
 
-    /// A file's owner and DACL as SDDL.
     fn security_sddl(path: &Path) -> String {
         use windows_sys::Win32::Security::Authorization::{
             ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,

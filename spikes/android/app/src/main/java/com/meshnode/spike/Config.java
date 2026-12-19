@@ -1,5 +1,4 @@
 package com.meshnode.spike;
-// THROWAWAY SPIKE: peer id + interval come from files/config.txt ("<peerId> <secs>"), written via adb run-as.
 import android.content.Context;
 import java.io.File;
 import java.nio.file.Files;

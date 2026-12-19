@@ -1,13 +1,9 @@
-//! `httpfwd/1` request-forwarding messages (one request frame, one response frame per stream).
-
 use crate::ProtoError;
 use crate::op::stash_error;
 use crate::service::valid_service_name;
 use serde::{Deserialize, Serialize};
 
 pub const ALPN_HTTPFWD: &[u8] = b"meshnode/httpfwd/1";
-/// Reserved service name answered by every node (204) without consulting its services; not a
-/// valid user service name (see `valid_service_name`).
 pub const PING_SERVICE: &str = "_ping";
 pub const HTTPFWD_MAX_FRAME: usize = 64 * 1024 * 1024 + 64 * 1024;
 pub const MAX_HEADERS: usize = 128;
@@ -25,12 +21,10 @@ const HOP_BY_HOP: [&str; 8] = [
     "proxy-connection",
 ];
 
-/// Case-insensitive: headers that must not be forwarded in either direction.
 pub fn is_hop_by_hop(name: &str) -> bool {
     HOP_BY_HOP.iter().any(|h| name.eq_ignore_ascii_case(h))
 }
 
-/// RFC 9110 token: one or more `tchar`.
 fn valid_token(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
@@ -48,7 +42,6 @@ fn validate_headers(headers: &[(String, Vec<u8>)]) -> Result<(), ProtoError> {
     Ok(())
 }
 
-/// Deserialization validates limits.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "RawForwardRequest")]
 pub struct ForwardRequest {
@@ -98,7 +91,6 @@ impl TryFrom<RawForwardRequest> for ForwardRequest {
     }
 }
 
-/// Deserialization validates limits.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "RawForwardResponse")]
 pub struct ForwardResponse {

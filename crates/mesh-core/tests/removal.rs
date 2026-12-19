@@ -1,5 +1,3 @@
-//! Member removal, learning of one's own removal, and the removal-aware gate (spec §4, §3.3).
-
 mod common;
 
 use std::path::Path;
@@ -47,8 +45,6 @@ struct Mesh3 {
     dirs: Vec<TempDir>,
 }
 
-/// Three nodes joined through invites (`a` founds; `b` is a host, `c` has `role_c`), all
-/// connected to each other and converged.
 async fn mesh3(role_c: Role) -> Mesh3 {
     let dirs: Vec<TempDir> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
     let a = Node::create_mesh(test_cfg(dirs[0].path(), "a").0)
@@ -187,7 +183,6 @@ async fn last_host_cannot_be_removed() {
     shutdown_all(vec![a, b]).await;
 }
 
-/// Cuts every pair of the three nodes apart, so nothing moves except by `deliver_from`.
 async fn isolate_all(m: &Mesh3) {
     let ids = [m.a.node_id(), m.b.node_id(), m.c.node_id()];
     for n in [&m.a, &m.b, &m.c] {
@@ -253,8 +248,6 @@ async fn removed_self_stops() {
     shutdown_all(vec![a, b, c]).await;
 }
 
-/// Connected end to end: whether C hears the record or only the REMOVED close depends on
-/// timing, so only what holds in every interleaving is asserted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn removal_end_to_end() {
     let Mesh3 { a, b, c, dirs: _d } = mesh3(Role::Host).await;
@@ -275,9 +268,6 @@ async fn removal_end_to_end() {
     shutdown_all(vec![a, b, c]).await;
 }
 
-/// A and B remove each other while all three are cut apart; the records then reach C by
-/// hand in the chosen order, and C hands both on. Also returns the events of C from before
-/// the deliveries.
 async fn staged_mutual(
     role_c: Role,
     a_first: bool,
@@ -342,8 +332,6 @@ async fn mutual_removal_of_last_two_hosts() {
     shutdown_all(vec![m.a, m.b, m.c]).await;
 }
 
-/// The change event for the removal is lost; a `Lagged` rescan (cache cleared) alone must
-/// apply it: C ends non-effective on A and its post-cutoff write is retracted there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lagged_events_rescan() {
     let m = mesh3(Role::Host).await;

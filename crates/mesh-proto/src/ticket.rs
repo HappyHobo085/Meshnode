@@ -1,5 +1,3 @@
-//! Invite tickets: `"mesh1"` + lower-case base32 of `1 || postcard(ticket) || crc32_be`.
-
 use crate::ids::{MeshId, NodeAddrBytes, Role};
 use crate::{FORMAT_VERSION, ProtoError};
 use data_encoding::BASE32_NOPAD;

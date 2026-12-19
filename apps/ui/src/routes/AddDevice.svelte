@@ -20,7 +20,6 @@
   import DeviceCard from "./DeviceCard.svelte";
 
   interface Props {
-    /** The clock (tests pass a fake one). */
     now?: () => number;
   }
   let { now = () => Date.now() }: Props = $props();
@@ -33,7 +32,6 @@
       help: "Reaches your services through the mesh, without running them.",
     },
   ];
-  /** Invite lifetimes the daemon accepts, in minutes (ttl_s 300, 900, 3600). */
   const EXPIRY_MIN = [5, 15, 60] as const;
 
   let role = $state<RoleDto>("host");
@@ -44,7 +42,6 @@
   let nowMs = $state(0);
   let busy = $state(false);
   let error = $state<UiError | null>(null);
-  /** Member ids present when the invite was made; anyone else has joined through it. */
   let before: Set<string> | null = null;
   let joined = $state<MemberDto | null>(null);
 

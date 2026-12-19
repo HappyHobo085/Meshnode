@@ -50,7 +50,7 @@ it("home_pins_self_first_and_shows_counts", () => {
 });
 
 it("home_renders_fifty_members", () => {
-  const name = (i: number) => `Device-${String(i).padStart(2, "0")}-${"x".repeat(20)}`; // 30 chars
+  const name = (i: number) => `Device-${String(i).padStart(2, "0")}-${"x".repeat(20)}`;
   const tags = Array.from({ length: 20 }, (_, t) => `tag-number-${t}`);
   status.set(running({ membersTotal: 50, membersOnline: 50 }));
   members.set(

@@ -1,8 +1,3 @@
-//! Finding `meshd`, starting a daemon as the user, and installing the system service.
-//!
-//! [`install_command`] is pure and tested; [`run_elevated`] (UAC, pkexec, osascript) is
-//! only ever run by the user's own click in the app, never by tests.
-
 use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 use std::io;
@@ -11,11 +6,9 @@ use std::process::{Child, Command, Stdio};
 
 use mesh_ui::{UiError, UiErrorCode};
 
-/// The operating systems whose elevation commands differ.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Os {
     Windows,
-    /// Linux and the other Unixes: `pkexec`.
     Linux,
     Macos,
 }
@@ -32,9 +25,6 @@ impl Os {
     }
 }
 
-/// Whether `name` is the daemon's file name: `meshd.exe` (ignoring case) on Windows,
-/// `meshd` elsewhere. On Windows an extensionless `meshd` is refused: `Command::new` would
-/// run an unchecked `meshd.exe` next to it.
 pub fn is_meshd_name(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
@@ -46,9 +36,6 @@ pub fn is_meshd_name(name: &OsStr) -> bool {
     }
 }
 
-/// A `meshd` the app may run: `path` must be absolute and name an existing file called
-/// `meshd` (`meshd.exe` on Windows) (see [`is_meshd_name`]); the result is its canonical path, whose
-/// file name is checked again (a link named `meshd` to another program is refused).
 pub fn accept_meshd(path: &Path) -> Result<PathBuf, UiError> {
     let refuse = |why: &str| UiError {
         code: UiErrorCode::InvalidArgument,
@@ -75,8 +62,6 @@ pub fn accept_meshd(path: &Path) -> Result<PathBuf, UiError> {
     Ok(without_verbatim_prefix(real))
 }
 
-/// `canonicalize` on Windows gives `\\?\C:\…` / `\\?\UNC\server\…`; the plain form is what
-/// the user expects to see and what `ShellExecuteExW` handles best.
 fn without_verbatim_prefix(p: PathBuf) -> PathBuf {
     let Some(s) = p.to_str() else {
         return p;
@@ -92,8 +77,6 @@ fn without_verbatim_prefix(p: PathBuf) -> PathBuf {
     p
 }
 
-/// The `meshd` to run: the remembered choice (Locate meshd…) if it is still an acceptable
-/// `meshd`, else `meshd` next to this app's executable, else the first one on `PATH`.
 pub fn locate_meshd(remembered: Option<PathBuf>) -> Option<PathBuf> {
     let me = std::env::current_exe().ok();
     let path = std::env::var_os("PATH");
@@ -104,8 +87,6 @@ pub fn locate_meshd(remembered: Option<PathBuf>) -> Option<PathBuf> {
     )
 }
 
-/// [`locate_meshd`] with its inputs given: every candidate goes through [`accept_meshd`],
-/// so relative `PATH` entries are skipped and the result is canonical.
 pub fn locate_meshd_in(
     remembered: Option<PathBuf>,
     exe_dir: Option<&Path>,
@@ -127,9 +108,6 @@ pub fn locate_meshd_in(
         .find_map(|d| accept_meshd(&d.join(&exe)).ok())
 }
 
-/// The data directory of a daemon run as the user: `%LOCALAPPDATA%\Meshnode`,
-/// `$XDG_DATA_HOME/meshnode` (else `~/.local/share/meshnode`) or
-/// `~/Library/Application Support/Meshnode`.
 pub fn user_data_dir() -> PathBuf {
     let home = || {
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
@@ -153,7 +131,6 @@ pub fn user_data_dir() -> PathBuf {
     }
 }
 
-/// `meshd --data <data> run`: a daemon as the user.
 pub fn run_user_command(meshd: &Path, data: &Path) -> (PathBuf, Vec<OsString>) {
     (
         meshd.to_path_buf(),
@@ -161,14 +138,10 @@ pub fn run_user_command(meshd: &Path, data: &Path) -> (PathBuf, Vec<OsString>) {
     )
 }
 
-/// `meshd service install` (with `--data` when given), through this platform's elevation.
 pub fn install_command(meshd: &Path, data: Option<&Path>) -> (PathBuf, Vec<OsString>) {
     install_command_for(Os::current(), meshd, data)
 }
 
-/// [`install_command`] for any platform: Windows runs `meshd` itself (elevated by
-/// [`run_elevated`]), Linux `pkexec meshd …`, macOS an `osascript` shell script with
-/// administrator privileges, its paths shell-quoted.
 pub fn install_command_for(os: Os, meshd: &Path, data: Option<&Path>) -> (PathBuf, Vec<OsString>) {
     let mut meshd_args: Vec<OsString> = Vec::new();
     if let Some(d) = data {
@@ -200,19 +173,14 @@ pub fn install_command_for(os: Os, meshd: &Path, data: Option<&Path>) -> (PathBu
     }
 }
 
-/// One shell word: single-quoted, each `'` written as `'\''`.
 fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// The inside of an AppleScript string literal.
 fn applescript_escape(s: &str) -> String {
     s.replace('\\', r"\\").replace('"', "\\\"")
 }
 
-/// Starts `cmd` detached from this app (it outlives it), its output appended to `log`.
-/// Windows: no console, its own process group; Unix: its own session. The caller may
-/// drop the returned handle; that does not stop the process.
 pub fn spawn_detached(cmd: &(PathBuf, Vec<OsString>), log: &Path) -> io::Result<Child> {
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
@@ -248,9 +216,6 @@ pub fn spawn_detached(cmd: &(PathBuf, Vec<OsString>), log: &Path) -> io::Result<
     command.spawn()
 }
 
-/// A Windows command line from separate arguments (the `CommandLineToArgvW` rules):
-/// arguments with spaces, tabs or quotes, and empty ones, are quoted; backslashes are
-/// doubled only before a quote.
 pub fn windows_args(args: &[OsString]) -> String {
     let mut line = String::new();
     for (i, arg) in args.iter().enumerate() {
@@ -289,11 +254,6 @@ fn cancelled() -> UiError {
     UiError::new(UiErrorCode::Cancelled, "Installation cancelled")
 }
 
-/// Runs `program args` with administrator rights and waits for it: UAC (`ShellExecuteExW`,
-/// verb `runas`) on Windows; elsewhere `program` is already the elevating command from
-/// [`install_command`]. A declined prompt is `Cancelled`.
-///
-/// Never called by tests: it changes the machine.
 #[cfg(windows)]
 pub fn run_elevated(program: &Path, args: &[OsString]) -> Result<(), UiError> {
     use std::os::windows::ffi::OsStrExt;
@@ -357,7 +317,6 @@ pub fn run_elevated(program: &Path, args: &[OsString]) -> Result<(), UiError> {
     }
 }
 
-/// See the Windows version: here `program` is `pkexec` or `osascript`.
 #[cfg(not(windows))]
 pub fn run_elevated(program: &Path, args: &[OsString]) -> Result<(), UiError> {
     let out = Command::new(program)

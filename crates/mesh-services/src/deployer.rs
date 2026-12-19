@@ -1,16 +1,3 @@
-//! The deployer (spec §5.2): one supervised task per node that keeps the active table in
-//! line with the manifests in `_mesh` and this node's placement.
-//!
-//! Store change events and node events are only wake-up signals: every wake-up runs a
-//! full scan of the manifests, so a lost event costs nothing. A scan also runs every
-//! `rescan_every` and when either event stream lags. Placement depends on the membership
-//! snapshot, which the node updates after the `_mesh` change that caused it, so membership
-//! and tag changes are picked up from `NodeEvent::MembersChanged`.
-//!
-//! While the node re-bootstraps its store is emptied and refilled, so a scan then leaves
-//! every known and active service as it is (it may only add services); the scan after
-//! `RebootstrapDone` brings everything up to date.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -33,18 +20,13 @@ use crate::placement::placed_among;
 use crate::static_site::StaticSite;
 use crate::status::LocalStatus;
 
-/// A fetch that takes longer is abandoned and retried.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
-/// How long `stop` waits for the deployer before aborting it.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE: u32 = 256;
 
-/// The deployer's intervals. `Default` is the spec's values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeployerTimings {
-    /// A full scan runs at least this often (events are lossy).
     pub rescan_every: Duration,
-    /// The first retry after a failed fetch or load; doubled on each further failure.
     pub retry_min: Duration,
     pub retry_max: Duration,
 }
@@ -59,8 +41,6 @@ impl Default for DeployerTimings {
     }
 }
 
-/// A service this node serves. Requests clone the `Arc`, so an in-flight request finishes
-/// on the version it started with.
 pub(crate) struct Active {
     pub manifest: ServiceManifest,
     pub generation: u64,
@@ -70,11 +50,9 @@ pub(crate) struct Active {
 #[derive(Clone)]
 pub(crate) enum Payload {
     Wasm(Loaded),
-    /// The collection is fetched and its index loaded.
     Static(Arc<StaticSite>),
 }
 
-/// A deployed service as the last scan saw it.
 pub(crate) struct Known {
     pub manifest: ServiceManifest,
     pub generation: u64,
@@ -82,30 +60,17 @@ pub(crate) struct Known {
     pub data_bytes: u64,
 }
 
-/// State shared by `Services` and the deployer.
 pub(crate) struct Shared {
     pub node: NodeHandle,
     pub runtime: Runtime,
     active: RwLock<HashMap<String, Arc<Active>>>,
     known: Mutex<BTreeMap<String, Known>>,
-    /// While true the deployer does not scan (a test hook; always present so the loop
-    /// has one shape).
     pub paused: watch::Sender<bool>,
-    /// Held by the deployer for each scan (checking `paused` under it), so a pause can wait
-    /// until no scan runs.
     pub scanning: tokio::sync::Mutex<()>,
-    /// Blob GC holds the write side while it decides and removes; deploys hold the read
-    /// side from storing a blob until its manifest is written, so GC never removes a blob
-    /// a deploy is about to reference (this also serializes GC passes).
     pub gc_lock: tokio::sync::RwLock<()>,
-    /// Serializes read-modify-write cycles of `owned.json` (see `gc`).
     pub owned_file: Mutex<()>,
-    /// Test hook: while true, a GC pass that has chosen blobs to remove waits (holding the
-    /// lock) before re-checking and removing them.
     pub gc_hold: watch::Sender<bool>,
-    /// Test hook: notified when a pass reaches that wait.
     pub gc_reached: tokio::sync::Notify,
-    /// Scans the deployer has finished (a test hook reads it).
     pub scans: AtomicU64,
 }
 
@@ -143,7 +108,6 @@ impl Shared {
         }
     }
 
-    /// What every active service was loaded from.
     pub fn active_kinds(&self) -> Vec<ServiceKind> {
         let table = self.active.read().unwrap_or_else(PoisonError::into_inner);
         table.values().map(|a| a.manifest.kind.clone()).collect()
@@ -159,7 +123,6 @@ impl Shared {
     }
 }
 
-/// The running deployer; [`DeployerTask::stop`] ends it.
 pub(crate) struct DeployerTask {
     stop: watch::Sender<bool>,
     join: JoinHandle<()>,
@@ -172,8 +135,6 @@ impl DeployerTask {
         DeployerTask { stop, join }
     }
 
-    /// Stops the deployer and waits until it, and every fetch it started, has ended, so
-    /// none of them holds the node any more.
     pub async fn stop(self) {
         let DeployerTask { stop, mut join } = self;
         let _ = stop.send(true);
@@ -185,7 +146,6 @@ impl DeployerTask {
     }
 }
 
-/// Aborts the task when dropped.
 struct AbortOnDrop(JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
@@ -194,7 +154,6 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Runs the deployer and restarts it with backoff if it panics.
 async fn supervise(shared: Arc<Shared>, timings: DeployerTimings, mut stop: watch::Receiver<bool>) {
     let mut backoff = Duration::from_secs(1);
     loop {
@@ -213,13 +172,11 @@ async fn supervise(shared: Arc<Shared>, timings: DeployerTimings, mut stop: watc
     }
 }
 
-/// A service whose wanted payload is not the active one.
 struct Track {
     kind: ServiceKind,
     loading: Option<AbortHandle>,
     failures: u32,
     retry_at: Option<Instant>,
-    /// The last failure, shown until the next attempt starts.
     failed: Option<LocalStatus>,
 }
 
@@ -250,8 +207,6 @@ struct Deployer {
     timings: DeployerTimings,
     tracks: HashMap<String, Track>,
     tasks: JoinSet<LoadDone>,
-    /// Bytes per namespace as of the last periodic rescan: computing them reads the whole
-    /// store, so the other wake-ups reuse these.
     sizes: BTreeMap<String, u64>,
 }
 
@@ -327,7 +282,6 @@ async fn run(shared: Arc<Shared>, timings: DeployerTimings, mut stop: watch::Rec
     d.tasks.shutdown().await;
 }
 
-/// A manifest or a data generation changed.
 fn relevant(ch: &Change) -> bool {
     ch.ns == MESH_NS
         && match &ch.kind {
@@ -336,13 +290,11 @@ fn relevant(ch: &Change) -> bool {
         }
 }
 
-/// The membership snapshot (roles, removals, tags) changed, or the store was replaced.
 fn wakes(ev: &NodeEvent) -> bool {
     matches!(ev, NodeEvent::MembersChanged | NodeEvent::RebootstrapDone)
 }
 
 impl Deployer {
-    /// A full scan; `periodic` (the rescan tick) also recomputes the namespace sizes.
     async fn scan(&mut self, periodic: bool) {
         if periodic {
             match self.shared.node.store().call(|r| r.namespace_sizes()).await {
@@ -425,7 +377,6 @@ impl Deployer {
         Ok(())
     }
 
-    /// Undeployed: stop serving and forget it.
     fn forget(&mut self, name: &str) {
         self.tracks.remove(name);
         self.shared.remove_active(name);
@@ -477,8 +428,6 @@ impl Deployer {
         });
     }
 
-    /// Makes sure `kind` is being fetched (unless waiting to retry); the previous version,
-    /// if any, keeps serving. Returns the local status.
     fn want(&mut self, name: &str, kind: &ServiceKind) -> LocalStatus {
         if self.tracks.get(name).is_some_and(|t| t.kind != *kind) {
             self.tracks.remove(name);
@@ -535,7 +484,6 @@ impl Deployer {
         }
     }
 
-    /// The fetched payload replaces the active one, under the latest manifest.
     fn swap_in(&mut self, name: &str, kind: &ServiceKind, payload: Payload) {
         let shared = self.shared.clone();
         let swapped = shared.with_known(|known| {
@@ -587,8 +535,6 @@ impl Deployer {
         });
     }
 
-    /// Lets the next scan retry every track whose backoff has elapsed. (Clearing the
-    /// deadline here, not in the scan, keeps a failing or paused scan from spinning.)
     fn release_due(&mut self) {
         let now = Instant::now();
         for t in self.tracks.values_mut() {
@@ -598,7 +544,6 @@ impl Deployer {
         }
     }
 
-    /// The earliest pending retry.
     fn next_retry(&self) -> Option<Instant> {
         self.tracks
             .values()
@@ -608,7 +553,6 @@ impl Deployer {
     }
 }
 
-/// Fetches the payload (a no-op when it is already here) and loads it.
 async fn load(shared: &Shared, kind: &ServiceKind) -> Result<Payload, String> {
     let blobs = shared.node.blobs();
     match kind {
@@ -644,8 +588,6 @@ async fn load(shared: &Shared, kind: &ServiceKind) -> Result<Payload, String> {
     }
 }
 
-/// Records a fetched module or root as service-owned (blob GC may then remove it once it
-/// is unreferenced). A failure only means the blob is never collected.
 fn owned(shared: &Shared, hash: BlobHash) {
     if let Err(e) = mark_owned(shared, hash) {
         warn!(hash = %hash.to_hex(), error = %e, "cannot record a service blob as owned");

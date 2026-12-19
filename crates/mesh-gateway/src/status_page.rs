@@ -1,5 +1,3 @@
-//! The read-only status page and `/status.json` (spec §4.3).
-
 use std::fmt::Write;
 use std::net::SocketAddr;
 
@@ -49,7 +47,6 @@ struct ServiceRow {
 }
 
 impl Snapshot {
-    /// `addrs` are the gateway's listeners (main first has no service; mapped have one).
     pub(crate) fn take(
         node: &NodeHandle,
         services: &Services,
@@ -188,7 +185,6 @@ impl Snapshot {
     }
 }
 
-/// HTML-escapes text for element content and attribute values.
 fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {

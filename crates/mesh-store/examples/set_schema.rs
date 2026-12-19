@@ -1,13 +1,3 @@
-//! Dev-only: rewrites the store schema of a stopped node, to check the incompatible-store
-//! refusal by hand (`docs/manual-checks/sub-spec-8b.md` §4). Never use it on data you need
-//! without a backup.
-//!
-//!   cargo run -p mesh-store --features test-hooks --example set_schema -- <store.redb | data dir> <schema>
-//!
-//! A data directory means its `store.redb`. The file must exist (redb would otherwise create
-//! an empty one), and no process may have it open: a running meshd holds the store's lock,
-//! and the rewrite is then refused.
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 

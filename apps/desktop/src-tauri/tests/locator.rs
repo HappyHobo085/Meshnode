@@ -1,7 +1,3 @@
-//! The daemon locator, relocation and "run without installing", against real daemons on
-//! temporary data directories. The machine's own data directories are never used: the
-//! "system" and "user" candidates are temp dirs too.
-
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -101,7 +97,6 @@ async fn locator_none_when_nothing_answers() {
     );
 }
 
-/// No daemon answers, and one candidate's last start was refused: the connection names why.
 #[tokio::test(flavor = "multi_thread")]
 async fn connection_without_daemon_carries_the_start_error() {
     let (system, user) = (TempDir::new().unwrap(), TempDir::new().unwrap());
@@ -121,8 +116,6 @@ async fn connection_without_daemon_carries_the_start_error() {
     );
 }
 
-/// The system service's data directory is there but this user may not search it (Linux:
-/// not in the `meshnode` group): the connection says so, and reports no start error.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn connection_without_access_to_the_service_says_so() {
@@ -142,8 +135,6 @@ async fn connection_without_access_to_the_service_says_so() {
     assert_eq!(c.start_error, None);
 }
 
-/// A command through the desktop `Ui` after its daemon went away: the first attempt fails
-/// with `DaemonUnreachable`, the transport locates once more and retries.
 #[tokio::test(flavor = "multi_thread")]
 async fn locator_relocates_after_daemon_restart() {
     let (system, user) = (TempDir::new().unwrap(), TempDir::new().unwrap());
@@ -180,10 +171,6 @@ async fn locator_relocates_after_daemon_restart() {
     d.shutdown().await;
 }
 
-/// The `meshd` the spawn test runs: `$MESHD_BIN` when set (CI builds it and sets this; it
-/// must then exist), else one built in this target directory (`cargo build -p meshd`).
-/// Without one the test is skipped locally, but fails under CI (`$CI` set), so it can never
-/// pass silently there.
 fn meshd_for_spawn_test() -> Option<PathBuf> {
     if let Some(bin) = std::env::var_os("MESHD_BIN") {
         let bin = PathBuf::from(bin);
@@ -198,7 +185,6 @@ fn meshd_for_spawn_test() -> Option<PathBuf> {
     found
 }
 
-/// A `meshd` binary built in this target directory (`cargo build -p meshd`), if any.
 fn built_meshd() -> Option<PathBuf> {
     let exe = format!("meshd{}", std::env::consts::EXE_SUFFIX);
     let mut dirs = Vec::new();
@@ -213,7 +199,6 @@ fn built_meshd() -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join(&exe)).find(|p| p.is_file())
 }
 
-/// Kills the spawned daemon however the test ends.
 struct Kill(std::process::Child);
 
 impl Drop for Kill {
@@ -223,8 +208,6 @@ impl Drop for Kill {
     }
 }
 
-/// "Run without installing" against a temp data directory: the spawned `meshd run` answers
-/// within 10 s; the test then kills it. The OS service is never involved.
 #[tokio::test(flavor = "multi_thread")]
 async fn run_user_spawns_daemon() {
     let Some(meshd) = meshd_for_spawn_test() else {

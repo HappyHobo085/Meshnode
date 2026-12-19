@@ -1,5 +1,3 @@
-//! The request/response commands, shared by the desktop and Android shells.
-
 use mesh_admin::{AdminRequest, AdminResponse, MAX_UPLOAD_FILE};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -30,7 +28,6 @@ pub struct Ui {
 const DEPLOY_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 const DEPLOY_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// A just-deployed service the daemon hasn't listed yet.
 fn manifest_dto(m: mesh_proto::ServiceManifest) -> ServiceDto {
     ServiceDto {
         name: m.name,
@@ -187,7 +184,6 @@ impl Ui {
         self.deployed_service(&name, manifest).await
     }
 
-    /// Deploys the file at `path` as a wasm service (at most 64 MiB).
     pub async fn deploy_wasm_file(
         &self,
         name: String,
@@ -207,7 +203,6 @@ impl Ui {
         self.deploy_wasm(name, wasm, opts).await
     }
 
-    /// Deploys a static site from `src`, sending cumulative bytes read to `progress`.
     pub async fn deploy_static(
         &self,
         name: String,
@@ -229,10 +224,6 @@ impl Ui {
         self.deployed_service(&name, manifest).await
     }
 
-    /// The service just deployed. The daemon lists services "as of the deployer's last scan",
-    /// which runs after the deploy returns, so this waits (every 100 ms, up to 3 s) for an
-    /// entry at least as new as `manifest`. On timeout it answers from the manifest (not yet
-    /// fetched) rather than reporting a failure for a deploy that succeeded.
     async fn deployed_service(
         &self,
         name: &str,
@@ -317,8 +308,6 @@ impl Ui {
         }
     }
 
-    /// The owner declares this node up to date (sub-spec 8a ruling R6): deletions that
-    /// other hosts already cleaned up may come back. Refused while it re-bootstraps.
     pub async fn declare_fresh(&self) -> Result<(), UiError> {
         self.call_ok("declare_fresh", AdminRequest::DeclareFresh)
             .await
@@ -333,7 +322,6 @@ impl Ui {
         self.status().await
     }
 
-    /// Follows the daemon log: the last `lines` lines, then new ones, until `tx` closes.
     pub async fn logs_follow(&self, lines: u32, tx: mpsc::Sender<String>) -> Result<(), UiError> {
         let _slot = self.streams.begin()?;
         let transport = (self.transport)();
@@ -348,7 +336,6 @@ impl Ui {
             .await
     }
 
-    /// Pings a member `count` times; each sample goes to `tx` as it arrives.
     pub async fn probe(
         &self,
         node_prefix: String,

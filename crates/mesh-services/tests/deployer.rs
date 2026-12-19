@@ -1,5 +1,3 @@
-//! Placement, the deployer loop, dispatch and status on small meshes (spec §5.1–§5.4).
-
 mod common;
 
 use std::future::Future;
@@ -45,9 +43,6 @@ async fn start(node: &Node, cache: CodeCache) -> Services {
         .unwrap()
 }
 
-/// A code cache shared by every test in this process, filled once with the fixtures used
-/// here. Compiling a component in a debug build takes seconds; a dozen tests compiling the
-/// same fixtures at once on every node would make the ready waits time out.
 async fn warm_cache() -> CodeCache {
     static WARM: OnceCell<()> = OnceCell::const_new();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mesh-services-code-cache");
@@ -68,7 +63,6 @@ async fn warm_cache() -> CodeCache {
     CodeCache::Read(dir)
 }
 
-/// A founder host plus one node per `(role, tags)`; every node runs `Services`.
 struct Net {
     nodes: Vec<Node>,
     svcs: Vec<Services>,
@@ -94,7 +88,6 @@ async fn net(founder_tags: &[&str], others: &[(Role, &[&str])]) -> Net {
     net_on(None, founder_tags, others).await
 }
 
-/// [`net`] with every node on `clock` when given.
 async fn net_on(
     clock: Option<&ManualClock>,
     founder_tags: &[&str],
@@ -191,7 +184,6 @@ async fn wait_not_placed(svc: &Services, name: &str) {
     .await;
 }
 
-/// Waits until `node` holds `want` at `ns/key`.
 async fn wait_kv(node: &Node, ns: &str, key: &str, want: &str) {
     wait_for(&format!("{ns}/{key} = {want}"), || async {
         node.store().get(ns, key).await.unwrap().as_deref() == Some(want.as_bytes())
@@ -221,7 +213,6 @@ fn opts(placement: Placement) -> DeployOpts {
     }
 }
 
-/// Cuts A (index 0) off from B (index 1) both ways.
 async fn split(n: &Net) {
     let (ia, ib) = (n.id(0), n.id(1));
     n.nodes[0].partition(&[ib]);
@@ -629,7 +620,6 @@ async fn services_resume_after_restart() {
     b.shutdown().await;
 }
 
-/// Waits until `node` completed a full sync at or after wall time `ms`.
 async fn full_sync_since(node: &Node, ms: u64) {
     wait_for("a full sync at the new time", || async {
         node.store()
@@ -650,9 +640,6 @@ fn wall_now() -> ManualClock {
     )
 }
 
-/// In a net of founder X, A (index 1) and C (index 2) on `clock`: cuts A off and moves the
-/// clock past A's 80-day staleness while X and C keep syncing, so A re-bootstraps on its
-/// next contact. A stays cut off.
 async fn make_a_stale(n: &Net, clock: &ManualClock) {
     let (x, a, c) = (&n.nodes[0], &n.nodes[1], &n.nodes[2]);
     let (ix, ia, ic) = (n.id(0), n.id(1), n.id(2));
@@ -671,8 +658,6 @@ async fn make_a_stale(n: &Net, clock: &ManualClock) {
     }
 }
 
-/// While its node re-bootstraps (store emptied, `_mesh` refilling), a node's services
-/// answer 503 and the deployer keeps every active service; afterwards they serve again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rebootstrap_freezes_services() {
     let clock = wall_now();
@@ -753,14 +738,12 @@ async fn rebootstrap_freezes_services() {
     n.shutdown().await;
 }
 
-/// `local_state` and what `handle` answers, for one service on one node.
 async fn state_and_answer(svc: &Services, name: &str) -> (LocalState, u16, String) {
     let state = svc.local_state(name).await;
     let (code, body) = call(svc, name, "/?size=1").await;
     (state, code, body)
 }
 
-/// `local_state` reports every state, each matching what `handle` answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn local_state_reports_each_state() {
     let clock = wall_now();
@@ -831,8 +814,6 @@ async fn local_state_reports_each_state() {
     n.shutdown().await;
 }
 
-/// Starts a `spin` request that holds `svc`'s only slot for its 1.5 s timeout; returns
-/// once it runs.
 async fn hold_slot(svc: &std::sync::Arc<Services>) -> tokio::task::JoinHandle<u16> {
     let before = svc.instantiations();
     let spin = tokio::spawn({
@@ -843,9 +824,6 @@ async fn hold_slot(svc: &std::sync::Arc<Services>) -> tokio::task::JoinHandle<u1
     spin
 }
 
-/// Static-site requests take an in-flight slot: with one slot, held by a spinning WASM
-/// request, a static request waits; it times out per its own deadline, or is served once
-/// the slot is released.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn static_counts_in_flight() {
     let dir = tempfile::tempdir().unwrap();

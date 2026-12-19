@@ -1,6 +1,3 @@
-//! The listing and reading rules shared by every `FileSource` (the Android `SafSource` uses
-//! them on what the document provider reports), and `OnRuntime`.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -72,7 +69,6 @@ fn check_listing_enforces_the_upload_limits_from_the_sizes() {
     assert!(check_listing(vec![meta("a", 1), meta("a", 1)]).is_err());
 }
 
-/// A provider that serves `data` and then `extra` more bytes (a file that grew).
 fn reader(data: Vec<u8>, extra: usize) -> impl FnMut(u64, usize) -> Result<Vec<u8>, UiError> {
     let mut full = data;
     full.extend(std::iter::repeat_n(b'+', extra));
@@ -112,7 +108,6 @@ fn read_sized_refuses_a_file_that_changed() {
     );
 }
 
-/// Records the name of the thread each call runs on.
 struct Where(std::sync::Mutex<Vec<String>>);
 
 impl Where {

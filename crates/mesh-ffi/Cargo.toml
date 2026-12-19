@@ -6,8 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [lib]
-# The cdylib is the Tauri app's crate (apps/android/src-tauri), which re-exports this
-# crate's scaffolding.
 crate-type = ["lib"]
 
 [[bin]]
@@ -32,9 +30,7 @@ ndk-context = "0.1"
 tracing-android = "0.2"
 
 [features]
-# The `uniffi-bindgen` binary (Kotlin bindings from the built library).
 bindgen = ["uniffi/cli"]
-# Test-only helpers: a panic inside `start`, a start counter, no global log subscriber.
 test-hooks = []
 
 [dev-dependencies]

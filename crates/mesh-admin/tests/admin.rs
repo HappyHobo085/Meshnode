@@ -1,5 +1,3 @@
-//! `mesh-admin` over a real socket / named pipe with a fake backend.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,13 +20,11 @@ use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// An upload the fake received: service name and files in order.
 type Upload = (String, Vec<(FileMeta, Vec<u8>)>);
 
 struct Fake {
     state: Mutex<DaemonState>,
     uploads: Mutex<Vec<Upload>>,
-    /// `DeployStatic` named `saved` is written here with `save_files`.
     save_dir: PathBuf,
     push_log: Notify,
     follow_ended: AtomicBool,
@@ -119,7 +115,6 @@ fn manifest(
     }
 }
 
-/// A distinct typed answer per request, covering every response variant.
 fn expected_response(req: &AdminRequest) -> AdminResponse {
     use AdminRequest as R;
     match req {
@@ -315,7 +310,6 @@ async fn daemon_with(timeouts: ServerTimeouts) -> Daemon {
     }
 }
 
-/// A raw connection that has done the `Hello` exchange.
 async fn raw_hello(d: &Daemon) -> AdminStream {
     let mut s = connect_raw(&d.endpoint()).await.expect("connect_raw");
     write_frame(
@@ -332,7 +326,6 @@ async fn raw_hello(d: &Daemon) -> AdminStream {
     s
 }
 
-/// The next frame, `None` once the daemon closed the connection (EOF or reset).
 async fn next_response(s: &mut AdminStream) -> Option<AdminResponse> {
     timeout(
         WAIT,
@@ -542,8 +535,6 @@ fn write_tree(root: &Path, files: &[(&str, Vec<u8>)]) -> Vec<(FileMeta, PathBuf)
         .collect()
 }
 
-/// Sends a `DeployStatic` on a raw connection and expects `InvalidArgument`, then the
-/// connection closed.
 async fn expect_rejected(d: &Daemon, files: Vec<FileMeta>, data: Vec<Vec<u8>>) {
     let mut s = raw_hello(d).await;
     write_frame(
@@ -1030,7 +1021,6 @@ async fn follow_stream_is_not_idle() {
     drop(c);
     d.stop().await;
 }
-
 
 fn in_process() -> (tempfile::TempDir, Arc<Fake>, InProcessAdmin) {
     let dir = tempfile::tempdir().unwrap();

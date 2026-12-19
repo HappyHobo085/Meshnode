@@ -1,6 +1,3 @@
-//! Per-request limits: CPU and wall time, memory, request and response bodies, and the
-//! in-flight cap. Timing assertions are generous upper bounds, never exact durations.
-
 mod common;
 
 use std::sync::Arc;
@@ -82,8 +79,6 @@ async fn load(rt: &Runtime, name: &str, id: u8) -> Loaded {
     rt.load([id; 32], &fixture(name)).await.unwrap()
 }
 
-/// Serves one request, failing the test (instead of hanging it) if no response arrives
-/// within `bound`. Returns the status and how long it took.
 async fn serve_within(
     rt: &Runtime,
     svc: &Loaded,
@@ -126,8 +121,6 @@ async fn timeout_gives_504_and_node_survives() {
     assert_eq!(status, http::StatusCode::OK);
 }
 
-/// Epoch interruption alone stops a spinning guest: on a single-threaded runtime the
-/// spinning guest holds the only thread, so the outer `tokio::time::timeout` cannot fire.
 #[test]
 fn epoch_deadline_interrupts_spin_on_one_thread() {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -154,8 +147,6 @@ fn epoch_deadline_interrupts_spin_on_one_thread() {
     assert_eq!(status, http::StatusCode::GATEWAY_TIMEOUT);
 }
 
-/// Spinning guests yield to the executor: with more spinning requests than worker
-/// threads, other tasks on the runtime keep running long before the spins time out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spinning_guests_do_not_starve_other_tasks() {
     const SPINS: usize = 4;
@@ -202,8 +193,6 @@ async fn spinning_guests_do_not_starve_other_tasks() {
     );
 }
 
-/// A backend whose every call never completes: the guest waits in a host call, where
-/// epoch interruption cannot reach it, so only the outer timeout ends the request.
 struct StalledKv;
 
 #[async_trait::async_trait]
@@ -281,8 +270,6 @@ async fn memory_cap_gives_500() {
     memory_cap_gives_500_with(runtime(4)).await;
 }
 
-/// The same cap and out-of-memory status with compact memories (small reservation and
-/// guard, movable on growth).
 #[tokio::test(flavor = "multi_thread")]
 async fn memory_cap_gives_500_compact() {
     memory_cap_gives_500_with(compact_runtime()).await;
@@ -456,8 +443,6 @@ async fn in_flight_cap_queues_then_times_out() {
     assert_eq!(status, http::StatusCode::OK);
 }
 
-/// The epoch deadline counts the time spent waiting for a slot: a spinning guest that
-/// got its slot late is stopped when its request times out, not a full timeout later.
 #[tokio::test(flavor = "multi_thread")]
 async fn queued_spin_frees_slot_within_one_timeout() {
     let rt = Arc::new(runtime(1));
@@ -513,7 +498,6 @@ async fn queued_spin_frees_slot_within_one_timeout() {
     );
 }
 
-/// The epoch ticker only runs while a request is in flight.
 #[tokio::test(flavor = "multi_thread")]
 async fn epoch_ticker_parks_when_idle() {
     let rt = runtime(4);
@@ -540,8 +524,6 @@ async fn epoch_ticker_parks_when_idle() {
     assert_eq!(rt.epoch_ticks(), after, "kept ticking once idle");
 }
 
-/// The defaults: a budget of half the machine's RAM, capped at 4 GiB; compact memories
-/// only on Android.
 #[test]
 fn memory_defaults() {
     let budget = mesh_runtime::default_memory_budget_mb();
@@ -551,7 +533,6 @@ fn memory_defaults() {
     assert_eq!(cfg.compact_memory, cfg!(target_os = "android"));
 }
 
-/// Waits until `rt` has created `n` more instances than `before`.
 async fn wait_instantiated(rt: &Runtime, before: u64, n: u64) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while rt.instantiations() < before + n {
@@ -560,9 +541,6 @@ async fn wait_instantiated(rt: &Runtime, before: u64, n: u64) {
     }
 }
 
-/// Two 48 MiB requests under a 64 MiB budget: the second waits for the first's
-/// reservation. It gets `503 Memory budget exhausted` when the first holds it past the
-/// second's timeout, and is served when the first finishes in time.
 #[tokio::test(flavor = "multi_thread")]
 async fn memory_budget_waits_then_503() {
     let rt = Arc::new(budget_runtime(64));
@@ -640,7 +618,6 @@ async fn memory_budget_waits_then_503() {
     assert_eq!(holder.await.unwrap().0, http::StatusCode::GATEWAY_TIMEOUT);
 }
 
-/// A request reserving more than the whole budget is refused at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn request_larger_than_budget_503() {
     let rt = budget_runtime(64);
@@ -674,7 +651,6 @@ async fn request_larger_than_budget_503() {
     assert_eq!(status, http::StatusCode::OK);
 }
 
-/// An engine with compact memories builds and serves.
 #[tokio::test(flavor = "multi_thread")]
 async fn compact_memory_engine_serves() {
     let rt = compact_runtime();
@@ -689,8 +665,6 @@ async fn compact_memory_engine_serves() {
     assert_eq!(resp.body().len(), 100_000);
 }
 
-/// [`Runtime::acquire_slot`] takes a slot from the same in-flight semaphore as WASM
-/// requests, waiting at most until its deadline.
 #[tokio::test(flavor = "multi_thread")]
 async fn acquire_slot_shares_in_flight_cap() {
     let rt = runtime(1);

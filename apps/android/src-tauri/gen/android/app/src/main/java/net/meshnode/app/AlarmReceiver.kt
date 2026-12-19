@@ -10,7 +10,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import net.meshnode.ffi.FfiWakeReason
 import net.meshnode.ffi.wake
 
-/** The 15-minute wall-clock tick: `wake(ALARM)` under a 10 s wake lock, then re-arm. */
 class AlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val app = context.applicationContext

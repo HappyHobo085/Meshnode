@@ -1,10 +1,3 @@
-//! Staleness and re-bootstrap with client-role members (spec §7 with sub-spec 8a §3,
-//! ruling C1c): a round with a Fresh peer (host or client) refreshes a node's last full
-//! sync; staleness never blocks syncing; the only reset is a stale node meeting a Fresh
-//! Full peer; an Empty (never synced) node turns Fresh only through a Fresh peer and
-//! inherits staleness from a Stale one. A re-bootstrap completes only after a pull from
-//! a Full peer.
-
 mod common;
 
 use std::time::Duration;
@@ -73,13 +66,11 @@ fn id_of(dir: &TempDir) -> NodeId {
     )
 }
 
-/// Hosts A (founder), B and D, client C, on one shared clock ("day 0"), converged.
 struct Quad {
     a: Node,
     b: Node,
     c: Node,
     d: Node,
-    /// a, b, c, d
     clocks: [ManualClock; 4],
     dirs: Vec<TempDir>,
     day0: u64,
@@ -130,10 +121,6 @@ impl Quad {
         }
     }
 
-    /// A and its client C lose the hosts B and D, and 81 days pass with B and D syncing
-    /// (fresh). A and C are kept apart while the clock moves (a round between them would
-    /// refresh both), then reconnected: both stale. C keeps refusing B and D, so the only
-    /// way back to a Fresh peer is through B or D healing (they shut A out until then).
     async fn age_a(&self) {
         let (ia, ib, ic, id) = (
             self.a.node_id(),
@@ -177,7 +164,6 @@ impl Quad {
     }
 }
 
-/// Some more completed rounds between `n` and `peer`.
 async fn more_rounds(n: &Node, peer: NodeId, k: u64) {
     let r0 = n.handle().rounds_with_for_test(peer);
     wait_until("more rounds", T, || async {
@@ -215,8 +201,6 @@ async fn sees_name(n: &Node, who: NodeId, name: &str) -> bool {
         .any(|m| m.id == who && m.info.as_ref().is_some_and(|i| i.name == name))
 }
 
-/// Ruling C1c: a lone host with clients stays Fresh through them (each round with a
-/// Fresh peer refreshes), however long it runs; nothing resets.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lone_host_with_clients_stays_fresh() {
     let dirs: Vec<TempDir> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
@@ -256,9 +240,6 @@ async fn lone_host_with_clients_stays_fresh() {
     }
 }
 
-/// Ruling C1c: a stale host A with a (stale) client keeps its data and syncs on, also
-/// across a restart; when a Fresh Full host is back, A re-bootstraps from it and ends with
-/// all the data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stale_host_resets_only_on_a_fresh_host_and_keeps_all_data() {
     let t = quad().await;
@@ -321,8 +302,6 @@ async fn stale_host_resets_only_on_a_fresh_host_and_keeps_all_data() {
     }
 }
 
-/// Ruling C1c: two stale hosts sync with each other as usual; both stay stale and
-/// neither resets.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_stale_hosts_sync_and_neither_resets() {
     let dirs: Vec<TempDir> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
@@ -374,9 +353,6 @@ async fn two_stale_hosts_sync_and_neither_resets() {
     b.shutdown().await;
 }
 
-/// Ruling C1c: two new (Empty) hosts join a stale host A in parallel. A never resets, both
-/// new hosts end Stale (an Empty pair refreshes nothing), and all three keep syncing.
-/// When a Fresh host is back, all re-bootstrap from it and keep their data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stale_host_and_two_new_hosts_joining_in_parallel() {
     let t = quad().await;
@@ -448,8 +424,6 @@ async fn stale_host_and_two_new_hosts_joining_in_parallel() {
     }
 }
 
-/// Ruling I2: a re-bootstrap that got its own ops back from a client alone does not
-/// complete; it waits for a pull from a Full peer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rebootstrap_completes_only_after_a_full_round() {
     let t = quad().await;
@@ -500,8 +474,6 @@ async fn rebootstrap_completes_only_after_a_full_round() {
     }
 }
 
-/// Ruling I3: a live `_mesh` write after out-of-scope writes reaches a client at once, in
-/// live mode (no round), with nothing parked in the client's pending.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_mesh_write_after_svc_writes_reaches_client_at_once() {
     let dirs: Vec<TempDir> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
@@ -574,7 +546,6 @@ async fn live_mesh_write_after_svc_writes_reaches_client_at_once() {
     c.shutdown().await;
 }
 
-/// Ruling A2: a stale client and a stale host (its only host) keep syncing `_mesh`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stale_client_and_stale_host_keep_syncing() {
     let dirs: Vec<TempDir> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
@@ -640,9 +611,6 @@ async fn stale_client_and_stale_host_keep_syncing() {
     }
 }
 
-/// Ruling C1d: a stale host is not refreshed by a client that is Fresh only through
-/// another host (whose GC'd deletions the stale data could bring back); it stays Stale
-/// until it resets from that Fresh host, and then has all the data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stale_host_not_refreshed_by_client_fresh_via_other_host() {
     let t = quad().await;
@@ -683,9 +651,6 @@ async fn stale_host_not_refreshed_by_client_fresh_via_other_host() {
     }
 }
 
-/// Ruling C1e: a new host E that meets a Fresh client before it meets the stale host A
-/// stays Empty (a client round never makes a host Fresh), so A never resets from E; E then
-/// takes A's data and its staleness.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stale_host_and_new_host_that_meets_fresh_client_first() {
     let t = quad().await;
@@ -768,8 +733,6 @@ async fn stale_host_and_new_host_that_meets_fresh_client_first() {
     }
 }
 
-/// Sub-spec 8a §3: a client's re-bootstrap for any other reason than a role upgrade (here:
-/// stale, meeting a Fresh host) asks for a scoped catch-up and leaves it a client.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn partial_rebootstrap_stays_partial() {
     let t = quad().await;
@@ -807,8 +770,6 @@ async fn partial_rebootstrap_stays_partial() {
     }
 }
 
-
-/// Ops of `key` in `NS` this node holds (any origin).
 async fn ops_of(n: &Node) -> usize {
     n.store()
         .call(|s| s.diff_since(&VersionVector::default(), 100_000))
@@ -819,9 +780,6 @@ async fn ops_of(n: &Node) -> usize {
         .count()
 }
 
-/// Ruling R6: a host that stayed stale (off for more than 80 days with no other host)
-/// skips tombstone GC for ever; the owner's `declare_fresh` records a full sync now (the
-/// time only), and the next GC tick collects old tombstones again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn declare_fresh_clears_staleness_and_gc_runs() {
     let dirs: Vec<TempDir> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
@@ -868,7 +826,6 @@ async fn declare_fresh_clears_staleness_and_gc_runs() {
     timeout(T, a.shutdown()).await.unwrap();
 }
 
-/// Ruling R6: `declare_fresh` is refused while the node re-bootstraps.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn declare_fresh_refused_while_rebootstrapping() {
     let t = quad().await;
@@ -897,8 +854,6 @@ async fn declare_fresh_refused_while_rebootstrapping() {
     }
 }
 
-/// `declare_fresh` on a store that never completed a full sync is refused: it holds
-/// nothing a stale host could safely rebuild from.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn declare_fresh_refused_on_a_never_synced_store() {
     let dirs: Vec<TempDir> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
@@ -923,10 +878,6 @@ async fn declare_fresh_refused_on_a_never_synced_store() {
     }
 }
 
-/// Ruling R8: a client re-invited as a host while the mesh's only host is stale has no
-/// source to rebuild from, so it does not reset: it stays a working client (Running,
-/// Partial, `_mesh` writes accepted). Once a Fresh Full host is there (here: the owner
-/// declares A up to date), it upgrades and ends with the service data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_listed_as_host_waits_for_a_fresh_host() {
     let dirs: Vec<TempDir> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();

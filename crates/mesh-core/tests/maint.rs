@@ -1,5 +1,3 @@
-//! Scheduled maintenance and diagnostic events (spec §9, §3.2).
-
 mod common;
 
 use std::time::Duration;

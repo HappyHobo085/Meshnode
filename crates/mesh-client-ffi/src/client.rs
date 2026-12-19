@@ -1,10 +1,3 @@
-//! The exported `MeshClient` object and the runtime it runs on.
-//!
-//! Every async export runs its work on this library's own Tokio runtime (a UniFFI async
-//! call is polled by the foreign executor, so the work is spawned there and its handle
-//! awaited), so the SDK's client, and its node, live on that runtime from start to
-//! teardown. Panics are caught and returned as `Internal`.
-
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -24,11 +17,8 @@ use crate::types::{
     MeshService, MeshStatus, bad_request, from_http, to_http,
 };
 
-/// The runtime's worker threads.
 const WORKER_THREADS: usize = 2;
 
-/// Receives a client's events. `on_event` is called on a library thread, one event at a
-/// time; it should return quickly and must not block on this client's calls.
 #[uniffi::export(callback_interface)]
 pub trait MeshClientListener: Send + Sync {
     fn on_event(&self, event: MeshEvent);
@@ -61,7 +51,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Runs `fut` on the library's runtime; a panic becomes `Internal`.
 async fn on_rt<T, F>(fut: F) -> Result<T, MeshClientError>
 where
     F: Future<Output = Result<T, MeshClientError>> + Send + 'static,
@@ -82,24 +71,12 @@ fn internal(message: String) -> MeshClientError {
     MeshClientError::Internal { message }
 }
 
-/// A call on the SDK client, borrowed for the call's duration.
 type Call<'a, T> = Pin<Box<dyn Future<Output = Result<T, ClientError>> + Send + 'a>>;
 
-/// A client-role member of a mesh (see the `mesh-client` crate). Create it with `join`
-/// (first run) or `open` (later runs, same directory); call `shutdown` when done.
-///
-/// `shutdown` releases the directory before it returns, ends calls in flight with
-/// `Closed`, and every later call fails with `Closed`. An object dropped (collected)
-/// without `shutdown` is stopped in the background; reopening its directory meanwhile
-/// fails with `AlreadyOpen`.
 #[derive(uniffi::Object)]
 pub struct MeshClient {
-    /// `None` once shut down. Calls hold a read guard while they run; `shutdown` takes it
-    /// for writing (after `closing` has ended the calls in flight).
     inner: RwLock<Option<sdk::MeshClient>>,
-    /// Set by `shutdown`: calls in flight end with `Closed`.
     closing: watch::Sender<bool>,
-    /// The task delivering events to the listener.
     listener: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -120,7 +97,6 @@ impl MeshClient {
         })
     }
 
-    /// Starts a client on the library's runtime.
     async fn start<F>(start: F) -> Result<Arc<MeshClient>, MeshClientError>
     where
         F: Future<Output = Result<sdk::MeshClient, ClientError>> + Send + 'static,
@@ -132,8 +108,6 @@ impl MeshClient {
         on_rt(async move { start.await.map(Self::wrap).map_err(Into::into) }).await
     }
 
-    /// Runs `f` on the SDK client, on the library's runtime; `Closed` once shut down or
-    /// when a shutdown begins while it runs.
     async fn call<T, F>(self: Arc<Self>, f: F) -> Result<T, MeshClientError>
     where
         T: Send + 'static,
@@ -151,8 +125,6 @@ impl MeshClient {
         .await
     }
 
-    /// Runs a synchronous `f` on the SDK client; `Closed` once shut down (or shutting
-    /// down).
     fn sync<T>(&self, f: impl FnOnce(&sdk::MeshClient) -> T) -> Result<T, MeshClientError> {
         let _rt = runtime().enter();
         let guard = self.inner.try_read().map_err(|_| MeshClientError::Closed)?;
@@ -163,8 +135,6 @@ impl MeshClient {
 
 #[uniffi::export]
 impl MeshClient {
-    /// Joins the mesh of a client invite `ticket`, keeping the new identity in `dir`
-    /// (created if needed). See `mesh_client::MeshClient::join`.
     #[uniffi::constructor]
     pub async fn join(
         dir: String,
@@ -178,7 +148,6 @@ impl MeshClient {
         .await
     }
 
-    /// Opens the client joined earlier in `dir`. See `mesh_client::MeshClient::open`.
     #[uniffi::constructor]
     pub async fn open(
         dir: String,
@@ -189,9 +158,6 @@ impl MeshClient {
             .await
     }
 
-    /// Sends `req` to `service` on the nearest online host that runs it (trying the next
-    /// on failure). The host's response is returned as it is, `4xx`/`5xx` included; a
-    /// request that cannot be built (bad method, header or path) gets a local `400`.
     pub async fn request(
         self: Arc<Self>,
         service: String,
@@ -204,7 +170,6 @@ impl MeshClient {
             .await
     }
 
-    /// A single-use invite ticket for `role`, valid for `ttl_secs` seconds.
     pub async fn invite(
         self: Arc<Self>,
         role: MeshRole,
@@ -214,14 +179,11 @@ impl MeshClient {
             .await
     }
 
-    /// Removes member `id` (hex, as `members()` lists it) from the mesh.
     pub async fn remove(self: Arc<Self>, id: String) -> Result<(), MeshClientError> {
         let id = parse_id(&id)?;
         self.call(move |c| Box::pin(c.remove(id))).await
     }
 
-    /// Stops the client and releases its directory, which can be opened again once this
-    /// returns. Calls in flight end with `Closed`. Idempotent.
     pub async fn shutdown(self: Arc<Self>) {
         let r = on_rt(async move {
             self.closing.send_replace(true);
@@ -244,19 +206,14 @@ impl MeshClient {
         self.sync(|c| c.status().into())
     }
 
-    /// Every member, this client included.
     pub fn members(&self) -> Result<Vec<MeshMember>, MeshClientError> {
         self.sync(|c| c.members().into_iter().map(Into::into).collect())
     }
 
-    /// Every deployed service, with the hosts its placement selects.
     pub fn services(&self) -> Result<Vec<MeshService>, MeshClientError> {
         self.sync(|c| c.services().into_iter().map(Into::into).collect())
     }
 
-    /// Delivers this client's events to `listener` from now on, replacing any earlier
-    /// listener. Delivery ends at `shutdown` (an `on_event` already running then is not
-    /// interrupted and may outlast it).
     pub fn set_listener(
         &self,
         listener: Box<dyn MeshClientListener>,
@@ -270,8 +227,6 @@ impl MeshClient {
     }
 }
 
-/// Test-only constructors (Rust, not exported): loopback only, no relay or discovery,
-/// fast timings, for in-process hosts.
 #[cfg(feature = "test-hooks")]
 impl MeshClient {
     pub async fn join_for_test(
@@ -306,8 +261,6 @@ fn parse_id(id: &str) -> Result<NodeId, MeshClientError> {
     Ok(NodeId(bytes.try_into().map_err(|_| bad())?))
 }
 
-/// Hands the client's events to `listener` until the client stops. Events dropped for
-/// lag are replaced by `MembersChanged` and `ServicesChanged` (read everything again).
 async fn deliver(mut rx: broadcast::Receiver<ClientEvent>, listener: Box<dyn MeshClientListener>) {
     loop {
         let events = match rx.recv().await {

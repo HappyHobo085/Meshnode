@@ -1,5 +1,4 @@
 package com.meshnode.spike;
-// THROWAWAY SPIKE: specialUse foreground service hosting the Rust node in-process. Deliberately NO wake lock,
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;

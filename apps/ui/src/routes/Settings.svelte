@@ -13,7 +13,6 @@
   import DeclareFresh from "./DeclareFresh.svelte";
   import ResetIdentity from "./ResetIdentity.svelte";
 
-  /** The daemon's limits on this device's info (mesh-proto `join.rs`). */
   const MAX_NAME_BYTES = 64;
   const MAX_TAGS = 16;
   const MAX_TAG_BYTES = 32;
@@ -145,7 +144,6 @@
     }
   }
 
-  /** The mappings in `config set`'s format ("7801=sync,9000=web"), or the first problem. */
   function mappingsValue(): { value: string } | { problem: string } {
     const seen: number[] = [];
     const out: string[] = [];
@@ -261,7 +259,6 @@
     <h1>Settings</h1>
   </header>
 
-  <!-- This device -->
   <section class="group" aria-labelledby="{uid}-device">
     <div class="intro">
       <h2 id="{uid}-device">This device</h2>
@@ -335,7 +332,6 @@
     </form>
   </section>
 
-  <!-- Port mappings -->
   <section class="group" aria-labelledby="{uid}-ports">
     <div class="intro">
       <h2 id="{uid}-ports">Port mappings</h2>
@@ -412,7 +408,6 @@
     </form>
   </section>
 
-  <!-- Relay -->
   <section class="group" aria-labelledby="{uid}-relay">
     <div class="intro">
       <h2 id="{uid}-relay">Relay</h2>
@@ -468,7 +463,6 @@
     </form>
   </section>
 
-  <!-- Appearance -->
   <section class="group" aria-labelledby="{uid}-look">
     <div class="intro">
       <h2 id="{uid}-look">Appearance</h2>
@@ -495,7 +489,6 @@
   </section>
 
   {#if android}
-    <!-- Battery (Android) -->
     <section class="group" aria-labelledby="{uid}-battery">
       <div class="intro">
         <h2 id="{uid}-battery">Battery</h2>
@@ -507,7 +500,6 @@
     </section>
   {/if}
 
-  <!-- Latency -->
   <section class="group" aria-labelledby="{uid}-latency">
     <div class="intro">
       <h2 id="{uid}-latency">Latency</h2>
@@ -518,7 +510,6 @@
     </div>
   </section>
 
-  <!-- Danger zone -->
   <section class="group danger" aria-labelledby="{uid}-danger">
     <div class="intro">
       <h2 id="{uid}-danger">Danger zone</h2>

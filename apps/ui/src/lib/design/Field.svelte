@@ -4,12 +4,9 @@
   interface Props extends Omit<HTMLInputAttributes, "value"> {
     label: string;
     value?: string;
-    /** Help under the field. */
     help?: string;
-    /** An error under the field (with its hint), announced to screen readers. */
     error?: string | null;
     hint?: string | null;
-    /** Monospace input, for tickets, ids and addresses. */
     mono?: boolean;
   }
   let {

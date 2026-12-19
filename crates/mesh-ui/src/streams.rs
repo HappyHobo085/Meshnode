@@ -1,11 +1,8 @@
-//! Live views (log follow, probe): a cap on how many run at once.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::error::{UiError, UiErrorCode};
 
-/// Most live views open at once.
 pub const MAX_STREAMS: usize = 4;
 
 #[derive(Clone, Default)]
@@ -13,7 +10,6 @@ pub struct Streams {
     live: Arc<AtomicUsize>,
 }
 
-/// Holds one stream slot until dropped.
 pub struct StreamGuard {
     live: Arc<AtomicUsize>,
 }
@@ -23,7 +19,6 @@ impl Streams {
         Streams::default()
     }
 
-    /// Claims a slot, or refuses with `Busy` when [`MAX_STREAMS`] are already live.
     pub fn begin(&self) -> Result<StreamGuard, UiError> {
         let mut n = self.live.load(Ordering::Acquire);
         let claimed = loop {

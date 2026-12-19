@@ -30,7 +30,6 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [features]
-# Test-only helpers: short server timeouts.
 test-hooks = []
 
 [dev-dependencies]

@@ -1,5 +1,3 @@
-//! The node-level error type (spec §10).
-
 use mesh_proto::{ProtoError, RefuseReason};
 use mesh_store::StoreError;
 
@@ -13,8 +11,6 @@ pub enum NodeError {
     Proto(#[from] ProtoError),
     #[error("iroh error: {0}")]
     Iroh(String),
-    /// A state file or the store was written by an incompatible Meshnode version (or is
-    /// unreadable as one this build knows).
     #[error("{file}: {detail}")]
     Incompatible { file: String, detail: String },
     #[error("node.key is not a valid 32-byte key")]

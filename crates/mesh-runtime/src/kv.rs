@@ -1,8 +1,3 @@
-//! The storage behind `meshnode:kv/store` and `meshnode:kv/local`, supplied per request by
-//! the embedder.
-
-/// A service's key-value data. `mesh-services` implements it over the replicated store
-/// (`store`) and the node-local `svc_local` table (`local`).
 #[async_trait::async_trait]
 pub trait KvBackend: Send + Sync {
     async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, KvError>;
@@ -29,10 +24,7 @@ pub trait KvBackend: Send + Sync {
         limit: u32,
     ) -> Result<Vec<Vec<u8>>, KvError>;
 
-    /// The live node-local value of `key` (`meshnode:kv/local`; never replicated).
     async fn local_get(&self, key: &str) -> Result<Option<Vec<u8>>, KvError>;
-    /// Sets a node-local value expiring `ttl_ms` from now (0 = never). The inner `Err` is
-    /// a cap breach, returned to the guest; the outer one traps it like any backend error.
     async fn local_set(
         &self,
         key: &str,
@@ -42,7 +34,6 @@ pub trait KvBackend: Send + Sync {
     async fn local_delete(&self, key: &str) -> Result<(), KvError>;
 }
 
-/// Why a KV call failed. The guest sees a trap; the request gets the mapped HTTP status.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum KvError {
     #[error("store is full")]
@@ -66,14 +57,11 @@ mod mem {
 
     use super::{KvBackend, KvError};
 
-    /// An in-memory [`KvBackend`] for tests: one node, no replication.
     #[derive(Default)]
     pub struct MemKv {
         inner: Mutex<Inner>,
     }
 
-    /// The largest `local` value and key, as the node's store allows. (The 100 000-key cap
-    /// is not modelled.)
     const LOCAL_MAX_VALUE: usize = 64 * 1024;
     const LOCAL_MAX_KEY: usize = 512;
 
@@ -83,13 +71,10 @@ mod mem {
         max_value_len: Option<usize>,
         registers: BTreeMap<String, Register>,
         sets: BTreeMap<String, BTreeSet<Vec<u8>>>,
-        /// `local` entries: key -> (expiry ms, 0 = none; value).
         local: BTreeMap<String, (u64, Vec<u8>)>,
-        /// The clock `local` expiries are measured with; set by [`MemKv::set_now_ms`].
         now_ms: u64,
     }
 
-    /// `value: None` is a deletion; `order` is set by ordered writes only.
     struct Register {
         order: Option<Vec<u8>>,
         value: Option<Vec<u8>>,
@@ -100,27 +85,22 @@ mod mem {
             f(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()))
         }
 
-        /// Makes every following call return `err` (`None` restores normal service).
         pub fn fail_with(&self, err: Option<KvError>) {
             self.with(|i| i.fail = err);
         }
 
-        /// Makes writes of values longer than `len` bytes return [`KvError::Other`].
         pub fn set_max_value_len(&self, len: Option<usize>) {
             self.with(|i| i.max_value_len = len);
         }
 
-        /// Sets the "now" that `local` TTLs are measured with (starts at 0).
         pub fn set_now_ms(&self, now_ms: u64) {
             self.with(|i| i.now_ms = now_ms);
         }
 
-        /// The injected failure, if any.
         fn check(&self) -> Result<(), KvError> {
             self.with(|i| i.fail.clone()).map_or(Ok(()), Err)
         }
 
-        /// The injected failure or an oversized `value`.
         fn check_write(&self, value: Option<&[u8]>) -> Result<(), KvError> {
             self.check()?;
             let max = self.with(|i| i.max_value_len);

@@ -1,6 +1,3 @@
-//! Harness for multi-node gateway tests: loopback only, relay and discovery off, fast
-//! timings; every node runs `Services`, and serves `httpfwd` with an [`HttpFwdHandler`]
-//! (attached or not) or a raw test handler.
 #![allow(dead_code, unused_imports)]
 
 use std::future::Future;
@@ -21,7 +18,6 @@ use tokio::time::{Instant, sleep, timeout};
 
 pub use mesh_runtime::test_fixtures::fixture;
 
-/// Default timeout for a single await in the tests.
 pub const T: Duration = Duration::from_secs(30);
 
 pub fn test_cfg(dir: &Path, name: &str) -> NodeConfig {
@@ -38,7 +34,6 @@ pub fn test_cfg(dir: &Path, name: &str) -> NodeConfig {
     cfg
 }
 
-/// Polls `cond` until it holds. Panics after `limit`.
 pub async fn wait_until<F: FnMut() -> bool>(what: &str, limit: Duration, mut cond: F) {
     let deadline = Instant::now() + limit;
     while !cond() {
@@ -49,7 +44,6 @@ pub async fn wait_until<F: FnMut() -> bool>(what: &str, limit: Duration, mut con
     }
 }
 
-/// Polls the async `cond` until it holds. Panics after [`T`].
 pub async fn wait_for<F, Fut>(what: &str, mut cond: F)
 where
     F: FnMut() -> Fut,
@@ -64,7 +58,6 @@ where
     }
 }
 
-/// A code cache shared by every test in this process, filled once with `counter`.
 async fn warm_cache() -> CodeCache {
     static WARM: OnceCell<()> = OnceCell::const_new();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mesh-gateway-code-cache");
@@ -83,22 +76,16 @@ async fn warm_cache() -> CodeCache {
     CodeCache::Read(dir)
 }
 
-/// How a node serves `httpfwd`.
 pub enum Serve {
-    /// An `HttpFwdHandler` attached to the node's `Services`.
     Attached,
-    /// An `HttpFwdHandler` never attached.
     Unattached,
-    /// A raw test handler.
     Raw(Arc<dyn DynProtocolHandler>),
-    /// No `httpfwd` at all: dialing it on that ALPN fails.
     Nothing,
 }
 
 pub struct Member {
     pub node: Node,
     pub svcs: Arc<Services>,
-    /// `None` for a raw handler.
     pub slot: Option<HttpFwdSlot>,
     pub fwd: Forwarder,
     _dir: TempDir,
@@ -153,13 +140,10 @@ fn deployer_timings() -> DeployerTimings {
     }
 }
 
-/// A founder (always a host) plus one node per further entry, each with its role and its
-/// way of serving `httpfwd`. Every node sees every other online before this returns.
 pub async fn mesh(nodes: Vec<(Role, Serve)>) -> Mesh {
     mesh_named("n0", nodes).await
 }
 
-/// [`mesh`] with the founder's member name set to `founder`.
 pub async fn mesh_named(founder: &str, nodes: Vec<(Role, Serve)>) -> Mesh {
     assert_eq!(nodes[0].0, Role::Host, "the founder is a host");
     let mut built: Vec<(Node, Option<HttpFwdSlot>, bool, TempDir)> = Vec::new();
@@ -244,7 +228,6 @@ pub fn online(n: &Node, id: NodeId) -> bool {
     n.members().iter().any(|m| m.id == id && m.online)
 }
 
-/// Cuts `a` and `b` apart and waits until neither sees the other online.
 pub async fn split(mesh: &Mesh, a: usize, b: usize) {
     let (ia, ib) = (mesh.id(a), mesh.id(b));
     mesh.m[a].node.partition(&[ib]);
@@ -264,7 +247,6 @@ pub async fn wait_ready(svc: &Services, name: &str, version: u64) {
     .await;
 }
 
-/// Waits until `node` holds `want` at `ns/key`.
 pub async fn wait_kv(node: &Node, ns: &str, key: &str, want: &str) {
     wait_for(&format!("{ns}/{key} = {want}"), || async {
         node.store().get(ns, key).await.unwrap().as_deref() == Some(want.as_bytes())
@@ -279,7 +261,6 @@ pub fn get(name: &str, path: &str) -> http::Request<Bytes> {
         .unwrap()
 }
 
-/// `(status, body)` of a dispatch through `fwd`, under [`T`].
 pub async fn dispatch(fwd: &Forwarder, name: &str, path: &str) -> (u16, String) {
     let resp = timeout(T, fwd.dispatch(name, get(name, path)))
         .await

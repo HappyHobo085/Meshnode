@@ -1,7 +1,3 @@
-//! `mesh-client` against in-process hosts (sub-spec 8a §6.3). The hosts are mesh-core nodes
-//! running `Services` and serving `httpfwd` with the gateway's handler; the client side
-//! uses only the SDK (its loopback-only test constructors aside).
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,13 +18,10 @@ use tempfile::TempDir;
 use tokio::sync::{OnceCell, broadcast};
 use tokio::time::{Instant, sleep, timeout};
 
-/// Limit for any single wait.
 const T: Duration = Duration::from_secs(30);
 const SITE: &str = "site";
 const PAGE: &str = "<h1>site</h1>";
 const COUNTER: &str = "counter";
-
-// ------------------------------------------------------------------------ harness
 
 async fn wait_until<F: FnMut() -> bool>(what: &str, mut cond: F) {
     let deadline = Instant::now() + T;
@@ -40,7 +33,6 @@ async fn wait_until<F: FnMut() -> bool>(what: &str, mut cond: F) {
     }
 }
 
-/// A code cache shared by every test in this process, filled once with `counter`.
 async fn warm_cache() -> CodeCache {
     static WARM: OnceCell<()> = OnceCell::const_new();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mesh-client-code-cache");
@@ -59,14 +51,10 @@ async fn warm_cache() -> CodeCache {
     CodeCache::Read(dir)
 }
 
-/// How a host serves `httpfwd`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Serve {
-    /// With its services.
     Attached,
-    /// Answers the retryable `503 Service not yet replicated`.
     Unattached,
-    /// Reads each request and never answers.
     Hang,
 }
 
@@ -102,7 +90,6 @@ struct Running {
     slot: HttpFwdSlot,
 }
 
-/// An in-process host that can be stopped and started again on its data directory.
 struct Host {
     name: String,
     serve: Serve,
@@ -220,8 +207,6 @@ impl Host {
     }
 }
 
-/// A founder host plus one host per further entry; every host sees every other online
-/// before this returns.
 async fn hosts(serve: &[Serve]) -> Vec<Host> {
     let mut out: Vec<Host> = Vec::new();
     for (i, a) in serve.iter().enumerate() {
@@ -253,7 +238,6 @@ async fn wait_ready(h: &Host, name: &str) {
     .await;
 }
 
-/// Deploys a one-page static site on every host from `h`; keep the returned dir alive.
 async fn deploy_site(h: &Host) -> TempDir {
     let site = tempfile::tempdir().unwrap();
     std::fs::write(site.path().join("index.html"), PAGE).unwrap();
@@ -300,12 +284,10 @@ async fn open(dir: &Path, opts: ClientOptions) -> MeshClient {
         .expect("client open")
 }
 
-/// A new client data dir (not yet created: `join` creates it).
 fn client_dir(root: &TempDir) -> PathBuf {
     root.path().join("client")
 }
 
-/// Waits until `c` lists `service` placed on `n` hosts, all of them online.
 async fn wait_service(c: &MeshClient, service: &str, n: usize) {
     wait_until(
         &format!("client sees {service} on {n} online hosts"),
@@ -345,7 +327,6 @@ async fn fetch(c: &MeshClient, service: &str, path: &str) -> (u16, String) {
     )
 }
 
-/// Waits for an event matching `want` on `rx`.
 async fn wait_event(rx: &mut broadcast::Receiver<ClientEvent>, want: ClientEvent) {
     timeout(T, async {
         loop {
@@ -359,8 +340,6 @@ async fn wait_event(rx: &mut broadcast::Receiver<ClientEvent>, want: ClientEvent
     .await
     .unwrap_or_else(|_| panic!("no {want:?} event"));
 }
-
-// -------------------------------------------------------------------------- tests
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn join_and_request_static_site() {

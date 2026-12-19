@@ -1,9 +1,3 @@
-//! Minimal content-addressed blobs (spec §8): an iroh-blobs `FsStore` at `<data>/blobs/`,
-//! served behind the membership gate, fetched from online members in RTT order and
-//! protected from GC by a named pin tag. iroh-blobs' GC loop is on but gated: its protect
-//! callback aborts every run unless `Blobs::remove` armed one, so nothing is ever collected
-//! on its own. Fetches hold a temp tag so an armed sweep cannot take their data.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,24 +26,17 @@ use crate::membership::MembershipSnapshot;
 use crate::peers::PeerManager;
 use crate::transport::endpoint_id_of;
 
-/// The hash type of a blob or collection.
 pub type BlobHash = Hash;
 
 const DIR: &str = "blobs";
-/// A collection root (32 bytes per entry) larger than this is not loaded.
 const MAX_COLLECTION_ROOT: u64 = 16 << 20;
 
 const PIN_PREFIX: &str = "meshnode/pin/";
-/// Slack added to three GC ticks before the GC loop counts as dead (a long mark phase on a
-/// big store delays a tick).
 const LOOP_GRACE: Duration = Duration::from_secs(5);
 
-/// What a pin protects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlobKind {
-    /// A plain blob.
     Raw,
-    /// A collection root and its children.
     Collection,
 }
 
@@ -61,30 +48,18 @@ fn err(e: impl std::fmt::Display) -> NodeError {
     NodeError::Iroh(e.to_string())
 }
 
-/// Coordinates `remove` with iroh-blobs' GC loop, which is the only public way to delete
-/// data. The loop wakes every `tick`; its protect callback (run after the mark phase,
-/// before the sweep) aborts the run unless a `remove` armed it, so nothing untagged is
-/// ever deleted otherwise. A `remove` takes about three ticks.
 struct Sweep {
-    /// Serialises `remove` calls.
     lock: tokio::sync::Mutex<()>,
     state: watch::Sender<SweepState>,
     tick: Duration,
-    /// Set once the dead loop has been logged.
     reported_dead: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
 struct SweepState {
-    /// 0 idle; 1 armed, but a run already past its mark phase may still call back (it may
-    /// have read the tags before the pin was deleted); 2 the next run's mark began after
-    /// arming, so that run sweeps.
     phase: u8,
-    /// Callback invocations so far.
     ticks: u64,
-    /// The tick that let a sweep proceed.
     swept_at: u64,
-    /// When the loop last called back (or was started).
     last_tick: Instant,
 }
 
@@ -104,12 +79,10 @@ impl Sweep {
         }
     }
 
-    /// No callback for this long means iroh's GC loop ended (it stops for good on a GC error).
     fn dead_after(&self) -> Duration {
         self.tick * 3 + LOOP_GRACE
     }
 
-    /// The GC loop's protect callback.
     fn on_run(&self) -> ProtectOutcome {
         let mut out = ProtectOutcome::Abort;
         self.state.send_modify(|s| {
@@ -135,7 +108,6 @@ impl Sweep {
         err("blob GC loop has stopped; blobs cannot be removed until the node restarts")
     }
 
-    /// Waits until `done` holds, failing if the loop goes quiet for `dead_after`.
     async fn wait(
         &self,
         rx: &mut watch::Receiver<SweepState>,
@@ -153,7 +125,6 @@ impl Sweep {
         }
     }
 
-    /// Waits until a full GC run that started after this call has swept.
     async fn run_sweep(&self) -> Result<(), NodeError> {
         let _g = self.lock.lock().await;
         if self.state.borrow().last_tick.elapsed() > self.dead_after() {
@@ -169,7 +140,6 @@ impl Sweep {
     }
 }
 
-/// Leaves the GC loop unarmed when dropped.
 struct Disarm<'a>(&'a Sweep);
 
 impl Drop for Disarm<'_> {
@@ -178,7 +148,6 @@ impl Drop for Disarm<'_> {
     }
 }
 
-/// Where `fetch` learns its peers from.
 #[derive(Clone)]
 pub(crate) struct PeerSource {
     pub membership: Arc<watch::Sender<Arc<MembershipSnapshot>>>,
@@ -187,7 +156,6 @@ pub(crate) struct PeerSource {
 }
 
 impl PeerSource {
-    /// Online effective members other than this node, lowest RTT first (unknown last).
     fn ranked(&self) -> Vec<NodeId> {
         let snap = self.membership.borrow().clone();
         let mut v: Vec<(u64, NodeId)> = snap
@@ -204,7 +172,6 @@ impl PeerSource {
     }
 }
 
-/// Handle to the node's blob store. Cheap to clone.
 #[derive(Clone)]
 pub struct Blobs {
     store: FsStore,
@@ -243,12 +210,10 @@ impl Blobs {
         })
     }
 
-    /// The protocol handler to mount (behind the gate) on `iroh_blobs::ALPN`.
     pub(crate) fn protocol(&self) -> iroh_blobs::BlobsProtocol {
         iroh_blobs::BlobsProtocol::new(&self.store, None)
     }
 
-    /// Flushes and closes the store so the directory can be reopened.
     pub(crate) async fn shutdown(&self) {
         if let Err(e) = self.store.shutdown().await {
             debug!(error = %e, "blob store shutdown");
@@ -267,13 +232,11 @@ impl Blobs {
             .map_err(err)
     }
 
-    /// Whether the pin tag `meshnode/pin/<hash>` exists.
     pub async fn is_pinned(&self, hash: Hash) -> Result<bool, NodeError> {
         let t = self.api().tags().get(pin_tag(&hash)).await.map_err(err)?;
         Ok(t.is_some_and(|t| t.hash == hash))
     }
 
-    /// Every pin tag as (hash, kind).
     pub async fn pins(&self) -> Result<Vec<(Hash, BlobKind)>, NodeError> {
         let mut tags = Box::pin(
             self.api()
@@ -295,21 +258,10 @@ impl Blobs {
         Ok(out)
     }
 
-    /// Drops the pin on `hash` and deletes its data; for a collection also the children no
-    /// other pin references. Ok if there is nothing to remove.
-    ///
-    /// iroh-blobs 0.104 has no public delete: blobs are deleted only by its GC, which
-    /// deletes everything untagged. So this deletes the pin tag, then lets one GC run
-    /// (started after the tag is gone) sweep; anything still tagged survives, including a
-    /// collection's children shared with another pin, and data an in-flight fetch holds a
-    /// temp tag on. It takes about three `Timings::blob_gc_tick`s. Fails fast if the GC loop
-    /// has stopped.
     pub async fn remove(&self, hash: Hash) -> Result<(), NodeError> {
         self.remove_many(&[hash]).await
     }
 
-    /// [`Blobs::remove`] for several hashes at once: drops every pin first, then lets a
-    /// single GC run sweep them all, so it takes about as long as one `remove`.
     pub async fn remove_many(&self, hashes: &[Hash]) -> Result<(), NodeError> {
         let mut sweep = false;
         for hash in hashes {
@@ -329,8 +281,6 @@ impl Blobs {
         Ok(h)
     }
 
-    /// A file becomes a blob; a directory becomes a collection of its files (relative
-    /// paths with `/` separators), and the collection's hash is returned.
     pub async fn add_path(&self, path: &Path) -> Result<Hash, NodeError> {
         let meta = tokio::fs::metadata(path).await?;
         if meta.is_file() {
@@ -360,12 +310,10 @@ impl Blobs {
         Ok(h)
     }
 
-    /// Whether the blob is stored completely. For a collection use [`Blobs::has_collection`].
     pub async fn has(&self, hash: Hash) -> Result<bool, NodeError> {
         self.root_complete(hash).await
     }
 
-    /// Whether the collection rooted at `hash` is stored: the root and every child.
     pub async fn has_collection(&self, hash: Hash) -> Result<bool, NodeError> {
         let Some(c) = self.load_collection(hash).await? else {
             return Ok(false);
@@ -378,8 +326,6 @@ impl Blobs {
         Ok(true)
     }
 
-    /// The (name, hash) entries of the collection rooted at `hash`, or `None` if it is not
-    /// stored (or its metadata is missing). Names are `/`-separated and come from peers.
     pub async fn collection_entries(
         &self,
         hash: Hash,
@@ -388,7 +334,6 @@ impl Blobs {
         Ok(c.map(|c| c.iter().map(|(n, h)| (n.clone(), *h)).collect()))
     }
 
-    /// The size of a completely stored blob, or `None` if it is not stored.
     pub async fn size(&self, hash: Hash) -> Result<Option<u64>, NodeError> {
         match self.api().blobs().status(hash).await.map_err(err)? {
             BlobStatus::Complete { size } => Ok(Some(size)),
@@ -400,14 +345,11 @@ impl Blobs {
         self.api().blobs().has(hash).await.map_err(err)
     }
 
-    /// The format `hash` is pinned with, if pinned.
     async fn pinned_format(&self, hash: Hash) -> Result<Option<BlobFormat>, NodeError> {
         let t = self.api().tags().get(pin_tag(&hash)).await.map_err(err)?;
         Ok(t.filter(|t| t.hash == hash).map(|t| t.format))
     }
 
-    /// Loads the collection rooted at `hash` if its root is stored, within the size cap, and
-    /// its metadata is present. The caller says it is a collection; nothing is sniffed.
     async fn load_collection(&self, hash: Hash) -> Result<Option<Collection>, NodeError> {
         match self.api().blobs().status(hash).await.map_err(err)? {
             BlobStatus::Complete { size } if size <= MAX_COLLECTION_ROOT => {}
@@ -426,9 +368,6 @@ impl Blobs {
         }
     }
 
-    /// Fetches a plain blob from online members, nearest first, moving on after a failure.
-    /// A no-op if it is already here. A call has no deadline of its own; wrap it in a
-    /// timeout. For a collection use [`Blobs::fetch_collection`].
     pub async fn fetch(&self, hash: Hash) -> Result<(), NodeError> {
         let _tt = self.temp_tag(HashAndFormat::raw(hash)).await?;
         if self.root_complete(hash).await? {
@@ -440,7 +379,6 @@ impl Blobs {
         self.fetch_with(HashAndFormat::raw(hash)).await
     }
 
-    /// Like [`Blobs::fetch`] for a collection: the root and all its children.
     pub async fn fetch_collection(&self, hash: Hash) -> Result<(), NodeError> {
         let _tt = self.temp_tag(HashAndFormat::hash_seq(hash)).await?;
         if self.has_collection(hash).await? {
@@ -473,8 +411,6 @@ impl Blobs {
         self.api().blobs().get_bytes(hash).await.map_err(err)
     }
 
-    /// A blob is written to the file `dest`; a collection (one pinned as such, by `add_path`
-    /// or `fetch_collection`) to the directory `dest`. Nothing is written if a name is unsafe.
     pub async fn export(&self, hash: Hash, dest: &Path) -> Result<(), NodeError> {
         if self.pinned_format(hash).await? != Some(BlobFormat::HashSeq) {
             make_parent(dest).await?;
@@ -502,7 +438,6 @@ impl Blobs {
         Ok(())
     }
 
-    /// Test hook: stores a collection with arbitrary entry names, pinned as a collection.
     #[cfg(any(test, feature = "test-hooks"))]
     pub async fn add_named_for_test(
         &self,
@@ -531,7 +466,6 @@ async fn make_parent(p: &Path) -> Result<(), NodeError> {
     Ok(())
 }
 
-/// Collection names come from peers: only plain relative `/`-separated names are written.
 fn safe_rel(name: &str) -> Result<PathBuf, NodeError> {
     let bad = |c: &str| c.is_empty() || c == "." || c == ".." || c.contains(['\\', ':', '\0']);
     if name.split('/').any(bad) {
@@ -540,7 +474,6 @@ fn safe_rel(name: &str) -> Result<PathBuf, NodeError> {
     Ok(name.split('/').collect())
 }
 
-/// Every regular file below `root` as (`/`-separated relative name, path), sorted.
 fn list_files(root: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
     let mut out = Vec::new();
     let mut stack = vec![(root.to_owned(), String::new())];

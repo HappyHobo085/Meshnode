@@ -1,4 +1,3 @@
-// THROWAWAY SPIKE GUEST: a wasi:http component that echoes a counter-ish payload.
 use wstd::http::{Body, Request, Response, StatusCode};
 
 #[wstd::http_server]

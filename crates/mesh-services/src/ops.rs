@@ -1,5 +1,3 @@
-//! Deploy, undeploy, purge and the `set_*` operations (spec §4.2, §7).
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,17 +18,10 @@ use crate::manifest::{
     current_generation, data_ns, gen_key, manifest_key, module_too_large, read_manifest,
 };
 
-/// Settings for [`Services::start`].
 #[derive(Clone, Debug)]
 pub struct ServicesConfig {
-    /// Where compiled components are cached. `None` (the default) is
-    /// `<data>/services/cache`, memory-mapped on desktop and read into memory on Android;
-    /// `Some(CodeCache::None)` turns the cache off.
     pub cache: Option<CodeCache>,
-    /// WASM and static-site requests served at once.
     pub max_in_flight: usize,
-    /// The node-wide memory budget for WASM requests, in MiB. `None` (the default) is
-    /// [`mesh_runtime::default_memory_budget_mb`].
     pub max_memory_mb: Option<u32>,
 }
 
@@ -44,7 +35,6 @@ impl Default for ServicesConfig {
     }
 }
 
-/// The code cache [`ServicesConfig::cache`]`: None` stands for.
 fn default_cache(data_dir: &Path) -> CodeCache {
     let dir = data_dir.join("services").join("cache");
     #[cfg(target_os = "android")]
@@ -54,7 +44,6 @@ fn default_cache(data_dir: &Path) -> CodeCache {
     cache
 }
 
-/// What a deploy sets on a new manifest. `Default` is the spec defaults.
 #[derive(Clone, Debug)]
 pub struct DeployOpts {
     pub limits: Limits,
@@ -72,23 +61,18 @@ impl Default for DeployOpts {
     }
 }
 
-/// A node's services: deploy operations, the deployer, dispatch and status.
 pub struct Services {
     pub(crate) shared: Arc<Shared>,
     deployer: DeployerTask,
     gc: GcTask,
-    /// Serializes this node's manifest read-modify-write cycles.
     write: Mutex<()>,
 }
 
 impl Services {
-    /// Starts the runtime and the deployer, which stops with the node (or with
-    /// [`Services::shutdown`]).
     pub async fn start(node: &Node, cfg: ServicesConfig) -> Result<Services, ServicesError> {
         Self::start_inner(node, cfg, DeployerTimings::default(), GC_EVERY)
     }
 
-    /// [`Services::start`] with other deployer intervals.
     #[cfg(feature = "test-hooks")]
     pub async fn start_with_timings(
         node: &Node,
@@ -127,8 +111,6 @@ impl Services {
         })
     }
 
-    /// Stops the deployer and its fetches, then drops this node's handle, so the node's
-    /// store file is released once the node shuts down too.
     pub async fn shutdown(self) {
         let Services {
             shared,
@@ -141,22 +123,17 @@ impl Services {
         drop(shared);
     }
 
-    /// While `on`, the deployer leaves the active table as it is (it scans again once
-    /// resumed). Fetches already running still complete. Pausing returns once no scan is
-    /// running, so none started before the pause can still change the table.
     #[cfg(feature = "test-hooks")]
     pub async fn pause_deployer(&self, on: bool) {
         self.shared.paused.send_replace(on);
         drop(self.shared.scanning.lock().await);
     }
 
-    /// How many scans the deployer has finished.
     #[cfg(feature = "test-hooks")]
     pub fn deployer_scans(&self) -> u64 {
         self.shared.scans.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// [`Services::start`] with another GC interval.
     #[cfg(feature = "test-hooks")]
     pub async fn start_with_gc_interval(
         node: &Node,
@@ -166,31 +143,26 @@ impl Services {
         Self::start_inner(node, cfg, DeployerTimings::default(), every)
     }
 
-    /// Runs one blob GC pass now.
     #[cfg(any(test, feature = "test-hooks"))]
     pub async fn gc_now(&self) -> Result<(), ServicesError> {
         crate::gc::run_once(&self.shared).await
     }
 
-    /// While `on`, a GC pass that has chosen blobs to remove waits before removing them.
     #[cfg(feature = "test-hooks")]
     pub fn hold_gc(&self, on: bool) {
         self.shared.gc_hold.send_replace(on);
     }
 
-    /// Resolves once a GC pass has reached the wait of [`Services::hold_gc`].
     #[cfg(feature = "test-hooks")]
     pub async fn gc_held(&self) {
         self.shared.gc_reached.notified().await;
     }
 
-    /// The code cache's `(hits, misses)` since start.
     #[cfg(feature = "test-hooks")]
     pub fn cache_stats(&self) -> (u64, u64) {
         self.shared.runtime.cache_stats()
     }
 
-    /// How many WASM instances the runtime has created.
     #[cfg(feature = "test-hooks")]
     pub fn instantiations(&self) -> u64 {
         self.shared.runtime.instantiations()
@@ -253,8 +225,6 @@ impl Services {
         self.write_new(name, kind, opts).await
     }
 
-    /// Deletes the manifest; the service's data stays. Undeploying a service that is not
-    /// deployed is not an error.
     pub async fn undeploy(&self, name: &str) -> Result<(), ServicesError> {
         check_name(name)?;
         let _w = self.write.lock().await;
@@ -267,13 +237,6 @@ impl Services {
         Ok(())
     }
 
-    /// Starts a new data generation, then tombstones the old namespace on this node.
-    /// Allowed whether or not the service is deployed.
-    ///
-    /// Refused with [`ServicesError::NotFullReplica`], before anything is written, on a node
-    /// whose store is not Full (sub-spec 8a): it may not write the old namespace's
-    /// tombstones (`OutOfScope`), and a generation bump without them would leave the old
-    /// data on every host for good.
     pub async fn purge(&self, name: &str) -> Result<(), ServicesError> {
         check_name(name)?;
         if self.node().scope() != Scope::Full {
@@ -313,7 +276,6 @@ impl Services {
         self.update(name, |m| m.limits = limits).await
     }
 
-    /// Rewrites the manifest with `version + 1` after `f`.
     async fn update(
         &self,
         name: &str,
@@ -329,7 +291,6 @@ impl Services {
         self.put(m).await
     }
 
-    /// Writes a manifest for `kind` at the next version.
     async fn write_new(
         &self,
         name: &str,
@@ -345,7 +306,6 @@ impl Services {
         self.put(m).await
     }
 
-    /// Validates, then writes `m`.
     async fn put(&self, m: ServiceManifest) -> Result<ServiceManifest, ServicesError> {
         validate(&m)?;
         self.node()

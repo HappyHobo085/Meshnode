@@ -1,12 +1,6 @@
-//! The node-wide memory budget's default: half of the machine's physical RAM, capped.
-
-/// The budget when the machine's RAM cannot be read, and the cap otherwise.
 const MAX_DEFAULT_MB: u32 = 4096;
-/// The smallest default budget: one service at the default `memory_mb`.
 const MIN_DEFAULT_MB: u32 = 64;
 
-/// The default for `RuntimeConfig::max_memory_mb`: half of physical RAM in MiB, at most
-/// 4096 and at least 64; 4096 when the RAM cannot be read.
 pub fn default_memory_budget_mb() -> u32 {
     budget_from(total_ram_bytes())
 }
@@ -38,7 +32,6 @@ fn total_ram_bytes() -> Option<u64> {
     parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
 
-/// `MemTotal` from `/proc/meminfo` (given in kB), in bytes.
 #[cfg(any(test, target_os = "linux", target_os = "android"))]
 fn parse_meminfo(meminfo: &str) -> Option<u64> {
     let line = meminfo.lines().find(|l| l.starts_with("MemTotal:"))?;

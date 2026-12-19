@@ -110,7 +110,6 @@ REFUSE_START='
   sleep 2
   [ "$(systemctl show -p ActiveState --value meshnode.service)" = failed ]'
 
-#           <upgrade-in-place>
 lifecycle() {
   local c="$1" old_v="$2" new_v="$3" before after
   if [ -z "$old_v" ] || [ -z "$new_v" ] || [ "$old_v" = "$new_v" ]; then

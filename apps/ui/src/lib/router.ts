@@ -1,6 +1,5 @@
 import { readable } from "svelte/store";
 
-/** The app's screens, addressed by the URL hash (`#/services/blog`). */
 export type Route =
   | { name: "home" }
   | { name: "add" }
@@ -29,7 +28,6 @@ const SIMPLE: Record<string, SimpleRoute> = {
   stopped: "stopped",
 };
 
-/** Parse a location hash; anything unknown or malformed is Home. */
 export function parseHash(hash: string): Route {
   const path = hash.replace(/^#\/?/, "").replace(/\/$/, "");
   const parts = path.split("/");
@@ -48,7 +46,6 @@ export function parseHash(hash: string): Route {
   return { name: "home" };
 }
 
-/** The hash for a route, suitable for `href` or `navigate`. */
 export function hrefOf(route: Route): string {
   switch (route.name) {
     case "home":
@@ -60,7 +57,6 @@ export function hrefOf(route: Route): string {
   }
 }
 
-/** The current route, following `hashchange`. */
 export const route = readable<Route>(parseHash(globalThis.location?.hash ?? ""), (set) => {
   const update = () => set(parseHash(location.hash));
   update();
@@ -68,7 +64,6 @@ export const route = readable<Route>(parseHash(globalThis.location?.hash ?? ""),
   return () => removeEventListener("hashchange", update);
 });
 
-/** Go to a route. `replace` swaps the history entry (for redirects such as first run). */
 export function navigate(to: Route, { replace = false }: { replace?: boolean } = {}): void {
   const href = hrefOf(to);
   if (location.hash === href) return;

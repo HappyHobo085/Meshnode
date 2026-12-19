@@ -1,8 +1,3 @@
-//! Demo and manual-check driver for the node core and its services. Replaced by `meshd` in
-//! sub-spec 4.
-//!
-//! `meshdev <data-dir> init | join <ticket-text> | run`, then a REPL on stdin.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -19,7 +14,6 @@ blob add <path> | blob get <hash> <out> | blob getdir <hash> | \
 deploy wasm <name> <file> [--tags a,b | --nodes id,..] [--outbound host:port,..] | \
 deploy static <name> <dir> [--tags a,b | --nodes id,..] | services | undeploy <name> | \
 purge <name> | call <name> <METHOD> <path> [body] | quit";
-/// Largest response body printed in full by `call`.
 const BODY_PRINT_LIMIT: usize = 4096;
 const INVITE_TTL: Duration = Duration::from_secs(3600);
 const FIRST_SYNC_WAIT: Duration = Duration::from_secs(60);
@@ -288,7 +282,6 @@ async fn command(node: &Node, services: &Services, line: &str, w: &[&str]) -> Re
     }
 }
 
-/// Parses the flags after `deploy wasm|static <name> <src>`. `--outbound` is wasm only.
 fn deploy_opts(node: &Node, flags: &[&str], allow_outbound: bool) -> Result<DeployOpts, String> {
     let mut opts = DeployOpts::default();
     let mut placement_flag: Option<&str> = None;
@@ -341,7 +334,6 @@ fn list_services(services: &Services) {
     }
 }
 
-/// Splits `call <name> <METHOD> <path> [body...]`; the body is the rest of the line.
 fn parse_call(line: &str) -> Option<(&str, &str, &str, &str)> {
     let rest = line.trim_start().strip_prefix("call")?;
     let (name, rest) = next_word(rest)?;
@@ -376,7 +368,6 @@ async fn call(
     Ok(())
 }
 
-/// The body as lossy UTF-8, cut after [`BODY_PRINT_LIMIT`] bytes.
 fn render_body(body: &[u8]) -> String {
     let text = String::from_utf8_lossy(&body[..body.len().min(BODY_PRINT_LIMIT)]);
     if body.len() > BODY_PRINT_LIMIT {
@@ -386,8 +377,6 @@ fn render_body(body: &[u8]) -> String {
     }
 }
 
-/// Splits `put <ns> <key> <value...>`: ns and key are the first two words after `put`; the
-/// value is the rest of the line after the key, minus its leading whitespace.
 fn parse_put(line: &str) -> Option<(&str, &str, &str)> {
     let rest = line.trim_start().strip_prefix("put")?;
     let (ns, rest) = next_word(rest)?;
@@ -399,7 +388,6 @@ fn parse_put(line: &str) -> Option<(&str, &str, &str)> {
     Some((ns, key, value))
 }
 
-/// The first whitespace-delimited word of `s` and the text after it.
 fn next_word(s: &str) -> Option<(&str, &str)> {
     let s = s.trim_start();
     if s.is_empty() {

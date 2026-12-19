@@ -1,6 +1,3 @@
-//! Scheduled maintenance (spec §9): one job runner shared by `Node::maint_now` and the
-//! periodic scheduler.
-
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -10,7 +7,6 @@ use tracing::{debug, warn};
 use crate::error::NodeError;
 use crate::node::{Inner, NodeStatus, join_err, lock};
 
-/// Scheduled maintenance jobs (spec §9). `Node::maint_now` runs one at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaintJob {
     RetryPending,
@@ -19,7 +15,6 @@ pub enum MaintJob {
     PruneInvites,
 }
 
-/// Runs one job to completion.
 pub(crate) async fn run_job(inner: &Inner, job: MaintJob) -> Result<(), NodeError> {
     let store = &inner.store;
     match job {
@@ -42,16 +37,11 @@ pub(crate) async fn run_job(inner: &Inner, job: MaintJob) -> Result<(), NodeErro
     }
 }
 
-/// Whether the store is being re-bootstrapped (status, or serving paused before the
-/// status flips at startup).
 fn rebootstrapping(inner: &Inner) -> bool {
     matches!(*inner.status.borrow(), NodeStatus::Rebootstrapping { .. })
         || inner.serve_paused.load(Ordering::SeqCst)
 }
 
-/// The periodic scheduler: one timer per job, the first run one full interval after start.
-/// `compact` and `gc` are skipped while the store is being re-bootstrapped. A late timer
-/// (deep sleep) simply fires late, and missed ticks are not replayed.
 pub(crate) async fn run(inner: std::sync::Arc<Inner>) {
     let t = &inner.cfg.timings;
     let start = Instant::now();

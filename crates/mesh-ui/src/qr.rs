@@ -1,11 +1,7 @@
-//! Inline-SVG QR codes: one `<path>`, no scripts, no external references.
-
 use qrcode::{Color, EcLevel, QrCode};
 
 const QUIET: usize = 4;
 
-/// Render `text` as an SVG QR code (error correction M, quiet zone 4 modules).
-/// Returns an empty string if the text cannot be encoded.
 pub fn qr_svg(text: &str) -> String {
     let Ok(code) = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M) else {
         return String::new();

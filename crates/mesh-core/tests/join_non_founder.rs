@@ -1,6 +1,3 @@
-//! A joiner admitted by a member other than the founder (spec §5.3 step 5): it must dial the
-//! peers the reply lists, not only the founder its empty store knows of.
-
 mod common;
 
 use std::path::Path;
@@ -28,7 +25,6 @@ fn effective(n: &Node, id: NodeId) -> bool {
     n.members().iter().any(|m| m.id == id && m.effective)
 }
 
-/// A founds the mesh and B (a host) joins through A and syncs; A then shuts down.
 async fn mesh_of_two(da: &Path, db: &Path) -> (NodeId, Node) {
     let a = Node::create_mesh(test_cfg(da, "a").0).await.unwrap();
     let ticket = a.invite(Role::Host, TTL).await.unwrap();
@@ -74,10 +70,6 @@ async fn join_via_non_founder_while_founder_offline() {
     c.shutdown().await;
 }
 
-/// The joiner's own `_mesh` writes during its join window trigger membership rescans while
-/// the inviter is only a provisional peer (not yet in the joiner's snapshot). Those rescans
-/// must not close the inviter with `REMOVED`: the inviter would turn `RefusedAsRemoved` and
-/// stop serving invites and joins.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn inviter_stays_running_through_joiners_first_sync() {
     let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();

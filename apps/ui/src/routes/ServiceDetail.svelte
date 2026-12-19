@@ -159,7 +159,6 @@
     await refreshNow();
   }
 
-  /** Deploy picks up the target when its sheet opens: a new payload for this service. */
   function redeploy() {
     redeployTarget.set(svc ? { name, kind: svc.kind, placement: svc.placement } : { name });
     navigate({ name: "deploy" });

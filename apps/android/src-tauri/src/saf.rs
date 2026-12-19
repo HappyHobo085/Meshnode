@@ -1,6 +1,3 @@
-//! The Storage Access Framework, through the Kotlin `FolderPickerPlugin` (spec §7.2): pick a
-//! document tree or a file, and [`SafSource`], the static-deploy [`FileSource`] over a tree.
-
 use std::collections::HashMap;
 
 use base64::Engine;
@@ -11,13 +8,10 @@ use serde::{Deserialize, Serialize};
 use tauri::plugin::{PluginHandle, TauriPlugin};
 use tauri::{Manager, Wry};
 
-/// One `read` asks the plugin for at most this many bytes.
 const CHUNK: usize = 1 << 20;
 
-/// The plugin, as managed state.
 pub struct FolderPicker(PluginHandle<Wry>);
 
-/// Registers the Kotlin plugin and manages its [`FolderPicker`].
 pub fn init() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::new("folder-picker")
         .setup(|app, api| {
@@ -60,7 +54,6 @@ struct Listed {
 #[derive(Deserialize)]
 struct Listing {
     path: String,
-    /// -1 when the provider does not know it.
     size: i64,
     uri: String,
 }
@@ -87,7 +80,6 @@ fn plugin_err(e: tauri::plugin::mobile::PluginInvokeError) -> UiError {
 }
 
 impl FolderPicker {
-    /// A document tree (its URI), or `None` when nothing was chosen.
     pub async fn pick_tree(&self) -> Result<Option<String>, UiError> {
         let picked: Picked = self
             .0
@@ -97,7 +89,6 @@ impl FolderPicker {
         Ok(picked.uri)
     }
 
-    /// One file of type `mime`, copied to the app cache (its path), or `None`.
     pub async fn pick_file(&self, mime: &str) -> Result<Option<String>, UiError> {
         let picked: Picked = self
             .0
@@ -107,7 +98,6 @@ impl FolderPicker {
         Ok(picked.path)
     }
 
-    /// Gives back the tree's persisted read grant (best effort).
     pub async fn release(&self, tree_uri: &str) {
         let _ = self
             .0
@@ -115,7 +105,6 @@ impl FolderPicker {
             .await;
     }
 
-    /// The files of the tree at `tree_uri`.
     pub fn source(&self, tree_uri: String) -> SafSource {
         SafSource {
             picker: self.0.clone(),
@@ -125,18 +114,13 @@ impl FolderPicker {
     }
 }
 
-/// The files of a picked document tree. Its methods block (they wait for the plugin), as
-/// `FileSource` callers expect: they run on a blocking thread.
 pub struct SafSource {
     picker: PluginHandle<Wry>,
     tree_uri: String,
-    /// Listed path -> (document URI, listed size).
     files: HashMap<String, (String, u64)>,
 }
 
 impl FileSource for SafSource {
-    /// Lists the tree and applies the upload rules to the sizes the provider reports, before
-    /// any file is read.
     fn list(&mut self) -> Result<Vec<FileMeta>, UiError> {
         let listed: Listed = self
             .picker
@@ -163,7 +147,6 @@ impl FileSource for SafSource {
         Ok(metas)
     }
 
-    /// Reads exactly the listed size, in chunks, into one buffer of that size.
     fn read(&mut self, path: &str) -> Result<Vec<u8>, UiError> {
         let (uri, size) = self
             .files

@@ -105,7 +105,6 @@
   });
   const stepIndex = $derived(steps.findIndex((s) => s.step === view));
 
-  /** Only another deploy's finished outcome may put an unused target back in the store. */
   function rearmTarget() {
     if (redeployPending && target) {
       const d = get(deployState);
@@ -127,7 +126,6 @@
     pickError = null;
   }
 
-  /** A failed deploy comes back as its placement step, with the error, ready to retry. */
   function adopt() {
     const d = get(deployState);
     if (d?.status !== "failed") return;
@@ -237,14 +235,12 @@
     startDeploy({ name, kind: source.kind, path: source.path, opts, platform: p });
   }
 
-  /** Start again from the first step, forgetting a finished deploy. */
   function another() {
     rearmTarget();
     dismissDeploy();
     reset({ rearm: false });
   }
 
-  /** "Change" keeps a redeploy's fixed name and kind; a fresh deploy starts over. */
   function change() {
     if (target) {
       source = null;

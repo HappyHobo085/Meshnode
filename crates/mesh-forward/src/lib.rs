@@ -1,8 +1,3 @@
-//! Meshnode forwarding without a runtime: which hosts run a service (placement), how
-//! manifests are read from `_mesh`, and the client side of `httpfwd` (a connection cache,
-//! RTT-ranked failover, frame conversion). The services and gateway crates build on it; a
-//! thin client uses [`RemoteForwarder`] alone.
-
 mod frame;
 mod placement;
 mod remote;

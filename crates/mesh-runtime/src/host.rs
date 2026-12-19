@@ -1,8 +1,3 @@
-//! Per-request host state and the linker that defines the `meshnode:service/service` world.
-//!
-//! The linker holds exactly the world's imports, so a component importing anything else
-//! (filesystem, sockets, unknown interfaces) fails `instantiate_pre` and is rejected at load.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 
@@ -36,7 +31,6 @@ mod bindings {
 
 use bindings::meshnode::kv::{local, store};
 
-/// The store data of one request's instance.
 pub(crate) struct State {
     wasi: WasiCtx,
     http: WasiHttpCtx,
@@ -48,8 +42,6 @@ pub(crate) struct State {
     limiter: Limiter,
 }
 
-/// The HTTP status of a backend error that trapped the guest; 0 while there was none.
-/// Shared so `serve` can read it after the store has moved into the guest task.
 #[derive(Clone, Default)]
 pub(crate) struct KvStatus(Arc<AtomicU16>);
 
@@ -60,8 +52,6 @@ impl KvStatus {
 }
 
 impl State {
-    /// No preopens, no environment, no arguments, stdin closed, stdout and stderr to
-    /// the node log; outbound HTTP limited to `outbound`; resources capped by a [`Limiter`].
     pub(crate) fn new(
         service: &str,
         outbound: Vec<String>,
@@ -90,14 +80,11 @@ impl State {
         }
     }
 
-    /// For [`wasmtime::Store::limiter`].
     pub(crate) fn limiter(&mut self) -> &mut dyn ResourceLimiter {
         &mut self.limiter
     }
 }
 
-/// A wall clock stopped at `.0` ms since the UNIX epoch (a test hook; see
-/// `Runtime::set_wall_clock_ms`). A negative time reads as the epoch.
 struct FixedWallClock(i64);
 
 impl wasmtime_wasi::HostWallClock for FixedWallClock {
@@ -110,8 +97,6 @@ impl wasmtime_wasi::HostWallClock for FixedWallClock {
     }
 }
 
-/// Host resources (streams, pollables, fields, requests...) one request may hold at once.
-/// A guest that leaks handles in a loop gets an error instead of growing host memory.
 const MAX_RESOURCES: usize = 10_000;
 
 fn resource_table() -> ResourceTable {
@@ -120,27 +105,14 @@ fn resource_table() -> ResourceTable {
     table
 }
 
-/// Core instances one request may create. A component's instance count is fixed by its
-/// binary (wstd guests use a handful), so this only bounds what a hostile binary declares.
 const MAX_INSTANCES: usize = 32;
-/// Tables, and elements per table: at most 16 x 100k funcref slots (about 13 MiB of host
-/// memory), which wasmtime does not count against `memory_mb`.
 const MAX_TABLES: usize = 16;
 const MAX_TABLE_ELEMENTS: usize = 100_000;
-/// Linear memories one request may create; their combined size is capped by `memory_mb`.
 const MAX_MEMORIES: usize = 16;
 
-/// A request's resource limits: the combined size of all its linear memories is capped
-/// at `memory_mb` MiB (a refused growth makes `memory.grow` return -1, so the guest's
-/// allocator fails and it traps), and instances, tables and table elements are bounded.
-///
-/// Wasmtime's own `StoreLimits::memory_size` applies to each memory separately, so the
-/// memory total is tracked here; everything else is delegated to a `StoreLimits`.
 pub(crate) struct Limiter {
     memory_cap: usize,
-    /// Bytes of linear memory granted so far, across all memories of the store.
     memory_total: usize,
-    /// The growth last granted, taken back if wasmtime then fails to perform it.
     memory_pending: usize,
     others: StoreLimits,
 }
@@ -231,15 +203,12 @@ impl WasiHttpView for State {
     }
 }
 
-/// `wasi:io` is implemented directly on the resource table.
 struct HasIo;
 
 impl HasData for HasIo {
     type Data<'a> = &'a mut ResourceTable;
 }
 
-/// A linker providing exactly the imports of world `meshnode:service/service`
-/// (`wit/world.wit`), plus the `wasi:io` and `wasi:http/types` interfaces they depend on.
 pub(crate) fn world_linker(engine: &Engine) -> Result<Linker<State>, RuntimeError> {
     let mut linker = Linker::new(engine);
     link_world(&mut linker).map_err(|e| RuntimeError::Compile(format!("link host: {e:#}")))?;
@@ -271,15 +240,12 @@ fn link_world(l: &mut Linker<State>) -> wasmtime::Result<()> {
     Ok(())
 }
 
-/// The most list entries one `list-keys` / `set-members` call returns.
 const MAX_LIST: u32 = 1000;
 
-/// Records the HTTP status for a backend error and turns it into a guest trap.
 fn kv_trap(status: &KvStatus, err: KvError) -> wasmtime::Error {
     kv_trap_in("store", status, err)
 }
 
-/// [`kv_trap`] for a call of interface `meshnode:kv/<interface>`.
 fn kv_trap_in(interface: &str, status: &KvStatus, err: KvError) -> wasmtime::Error {
     let code = match &err {
         KvError::Full => StatusCode::INSUFFICIENT_STORAGE,
@@ -290,7 +256,6 @@ fn kv_trap_in(interface: &str, status: &KvStatus, err: KvError) -> wasmtime::Err
     wasmtime::format_err!("meshnode:kv/{interface}: {err}")
 }
 
-/// `meshnode:kv/local`. A cap breach is the guest's `err`; a backend failure traps.
 impl local::Host for State {
     async fn get(&mut self, key: String) -> wasmtime::Result<Option<Vec<u8>>> {
         self.kv
@@ -392,7 +357,6 @@ mod tests {
 
     use super::*;
 
-    /// 64 KiB wasm pages per MiB.
     const PAGES_PER_MIB: u32 = 16;
 
     fn store(memory_mb: u32) -> Store<Limiter> {

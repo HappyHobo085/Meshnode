@@ -1,9 +1,3 @@
-//! The admin endpoint as a Windows named pipe. Its DACL, built from SDDL, grants access to
-//! the daemon's own account (read from the process token), Administrators and, with
-//! [`Access::WindowsUser`], one more user; its owner is the daemon's account. Remote
-//! clients are refused. Before talking to a pipe, the client checks which account serves
-//! it, so a pipe squatted by another user is not trusted.
-
 use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::time::Duration;
@@ -30,23 +24,18 @@ use windows_sys::Win32::System::Threading::{
 use crate::AdminError;
 use crate::transport::{Access, AdminStream};
 
-/// While every pipe instance is taken, the client retries this often, for this long.
 const BUSY_RETRY: Duration = Duration::from_millis(50);
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-/// Accounts a daemon may run as besides the client's own user.
 const LOCAL_SERVICE: &str = "S-1-5-19";
 const LOCAL_SYSTEM: &str = "S-1-5-18";
 
 pub(crate) struct Listener {
     name: String,
     sd: SecurityDescriptor,
-    /// The instance waiting for the next client. One always exists while serving, so a
-    /// client finds the pipe (and waits for a slot) rather than seeing it missing.
     next: Option<NamedPipeServer>,
 }
 
 impl Listener {
-    /// Creates the first instance of the pipe; [`AdminError::InUse`] if the pipe exists.
     pub(crate) fn bind(name: &str, access: &Access) -> Result<Listener, AdminError> {
         let sddl = pipe_sddl(&current_user_sid()?, access)?;
         let sd = SecurityDescriptor::from_sddl(&sddl)?;
@@ -95,9 +84,6 @@ fn create(name: &str, sd: &SecurityDescriptor, first: bool) -> io::Result<NamedP
     }
 }
 
-/// Opens the pipe and checks who serves it. A missing pipe is [`AdminError::NotRunning`];
-/// a busy one is retried for a while, then [`AdminError::Busy`]; one served by an account
-/// other than LocalService, LocalSystem or the current user is [`AdminError::Untrusted`].
 pub(crate) async fn connect(name: &str) -> Result<AdminStream, AdminError> {
     let deadline = Instant::now() + BUSY_TIMEOUT;
     loop {
@@ -126,15 +112,10 @@ pub(crate) async fn connect(name: &str) -> Result<AdminStream, AdminError> {
     }
 }
 
-/// Whether a pipe served by `account` may be trusted by a client running as `current`.
 fn trusted_server(account: &str, current: &str) -> bool {
     account == LOCAL_SERVICE || account == LOCAL_SYSTEM || account == current
 }
 
-/// The account serving a pipe: the user of the server process's token, or, when this
-/// client may not open that process or its token (a service account's process), the
-/// pipe's owner, which the daemon sets to its own account and which another user cannot
-/// set to one of the trusted accounts.
 fn server_account(pipe: HANDLE) -> io::Result<String> {
     match server_process_sid(pipe) {
         Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => pipe_owner_sid(pipe),
@@ -179,9 +160,6 @@ fn pipe_owner_sid(pipe: HANDLE) -> io::Result<String> {
     sid
 }
 
-/// `O:<daemon>D:P(A;;GA;;;<daemon>)(A;;GA;;;BA)[(A;;GA;;;<user>)]`: owned by the daemon's
-/// account, with a protected DACL giving full access to it, Administrators and the
-/// optional extra user.
 fn pipe_sddl(own_sid: &str, access: &Access) -> Result<String, AdminError> {
     let mut sddl = format!("O:{own_sid}D:P(A;;GA;;;{own_sid})(A;;GA;;;BA)");
     match access {
@@ -198,7 +176,6 @@ fn pipe_sddl(own_sid: &str, access: &Access) -> Result<String, AdminError> {
     Ok(sddl)
 }
 
-/// `S-1-<digits>(-<digits>)*`, so nothing else can reach the SDDL string.
 fn valid_sid(s: &str) -> bool {
     s.strip_prefix("S-1-").is_some_and(|rest| {
         rest.split('-')
@@ -206,15 +183,10 @@ fn valid_sid(s: &str) -> bool {
     })
 }
 
-/// A SID of an individual account: `S-1-5-21-…` (local or domain user) or `S-1-12-1-…`
-/// (Entra ID user). Groups and well-known SIDs (Everyone, Users, …) are refused: the extra
-/// pipe user must be one person.
 fn valid_account_sid(s: &str) -> bool {
     valid_sid(s) && (s.starts_with("S-1-5-21-") || s.starts_with("S-1-12-1-")) && s.len() > 9
 }
 
-/// A self-relative security descriptor allocated by
-/// `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
 struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
 
 unsafe impl Send for SecurityDescriptor {}
@@ -249,10 +221,6 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Takes ownership of a `LocalAlloc`ed, NUL-terminated wide string.
-///
-/// # Safety
-/// `p` must be such a string, not used afterwards.
 unsafe fn take_local_wide(p: *mut u16) -> String {
     let mut len = 0;
     while unsafe { *p.add(len) } != 0 {
@@ -263,12 +231,10 @@ unsafe fn take_local_wide(p: *mut u16) -> String {
     s
 }
 
-/// The string SID of the account this process runs as (S-1-5-19 under LocalService).
 fn current_user_sid() -> io::Result<String> {
     token_user_sid(unsafe { GetCurrentProcess() })
 }
 
-/// The user SID of a process's token.
 fn token_user_sid(process: HANDLE) -> io::Result<String> {
     let mut token: HANDLE = std::ptr::null_mut();
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
@@ -303,7 +269,6 @@ mod tests {
 
     use super::*;
 
-    /// The pipe's DACL as SDDL, read through a client handle.
     fn dacl_of(client: &tokio::net::windows::named_pipe::NamedPipeClient) -> String {
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
         let r = unsafe {
@@ -334,8 +299,6 @@ mod tests {
         unsafe { take_local_wide(text) }
     }
 
-    /// How SDDL writes a local account's SID: the machine's built-in Administrator (RID 500,
-    /// the account CI runners use) and Guest (RID 501) print as the aliases `LA` and `LG`.
     fn sddl_token(sid: &str) -> &str {
         if sid.starts_with("S-1-5-21-") && sid.ends_with("-500") {
             "LA"

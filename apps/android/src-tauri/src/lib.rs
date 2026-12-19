@@ -1,8 +1,3 @@
-//! The Meshnode Android app's one native library, `libmeshnode_app.so`: Tauri's runtime with
-//! the shared management UI's commands (`mesh-ui-tauri`, over the in-process node) and the
-//! Android ones, and mesh-ffi's UniFFI scaffolding (used by the Kotlin foreground service).
-//! The webview and the service share this library, so one node.
-
 #[cfg(target_os = "android")]
 mod saf;
 
@@ -20,8 +15,6 @@ use tauri::{AppHandle, Manager, State};
 
 mesh_ffi::uniffi_reexport_scaffolding!();
 
-/// The transport of one call: the in-process node while it runs (on the host's runtime,
-/// where the daemon's tasks live), else `NoNode` (every request is `NotRunning`).
 fn transport() -> Arc<dyn AdminTransport> {
     match mesh_ffi::in_process_admin() {
         Some(admin) => Arc::new(OnRuntime::new(
@@ -43,7 +36,6 @@ fn ffi_err(e: FfiError) -> UiError {
     }
 }
 
-/// The power policy as the page names it (ruling R6).
 fn policy_name(p: FfiPowerPolicy) -> &'static str {
     match p {
         FfiPowerPolicy::Balanced => "balanced",
@@ -61,20 +53,17 @@ fn parse_policy(s: &str) -> Result<FfiPowerPolicy, UiError> {
     }
 }
 
-/// Whether the node runs (admin calls would reach it).
 #[tauri::command]
 fn node_running() -> bool {
     mesh_ffi::in_process_admin().is_some()
 }
 
-/// Starts the foreground service (which starts the node).
 #[tauri::command]
 async fn service_start() -> Result<(), UiError> {
     control()?.start_service();
     Ok(())
 }
 
-/// Stops the foreground service (and the node).
 #[tauri::command]
 async fn service_stop() -> Result<(), UiError> {
     control()?.stop_service();
@@ -86,7 +75,6 @@ fn control() -> Result<Arc<dyn mesh_ffi::FfiServiceControl>, UiError> {
         .ok_or_else(|| UiError::internal("the service control is not registered"))
 }
 
-/// The running node's power policy: "balanced", "always-on" or "saver".
 #[tauri::command]
 fn power_policy_get() -> Result<&'static str, UiError> {
     mesh_ffi::status()
@@ -95,7 +83,6 @@ fn power_policy_get() -> Result<&'static str, UiError> {
         .ok_or_else(not_running)
 }
 
-/// Changes the power policy (saved to meshd.toml by mesh-ffi). `NotRunning` while stopped.
 #[tauri::command]
 fn power_policy_set(policy: String) -> Result<(), UiError> {
     mesh_ffi::set_power_policy(parse_policy(&policy)?).map_err(ffi_err)
@@ -106,7 +93,6 @@ fn android_only() -> UiError {
     UiError::invalid("only available on Android")
 }
 
-/// A folder (SAF document tree URI), or `null` when nothing was chosen.
 #[tauri::command]
 async fn pick_tree(app: AppHandle) -> Result<Option<String>, UiError> {
     #[cfg(target_os = "android")]
@@ -120,7 +106,6 @@ async fn pick_tree(app: AppHandle) -> Result<Option<String>, UiError> {
     }
 }
 
-/// A `.wasm` file copied to the app cache (its path), or `null` (ruling R5).
 #[tauri::command]
 async fn pick_wasm(app: AppHandle) -> Result<Option<String>, UiError> {
     #[cfg(target_os = "android")]
@@ -136,8 +121,6 @@ async fn pick_wasm(app: AppHandle) -> Result<Option<String>, UiError> {
     }
 }
 
-/// Deploys the document tree at `tree_uri` as a static site; `progress` gets the cumulative
-/// bytes read. The upload rules apply to the listed sizes before any file is read.
 #[tauri::command]
 async fn deploy_static_tree(
     app: AppHandle,

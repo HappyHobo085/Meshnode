@@ -1,5 +1,3 @@
-//! Merge rule (§5.4): pure comparison helpers plus the in-transaction merge.
-
 use crate::error::StoreError;
 use crate::keys;
 use crate::tables::{self, REG, RegRow, SET, SUPERSEDED, SetRow};
@@ -7,12 +5,10 @@ use mesh_hlc::Hlc;
 use mesh_proto::{NodeId, Payload, SignedOp};
 use redb::{ReadableTable, WriteTransaction};
 
-/// Lexicographic `(order, hlc, origin)` comparison: true if `a > b`.
 pub fn beats(a: (&[u8], Hlc, NodeId), b: (&[u8], Hlc, NodeId)) -> bool {
     a > b
 }
 
-/// The winning register among one key's `reg` rows (max by `(order, hlc, origin)`).
 pub(crate) fn winner<I>(rows: I) -> Option<(NodeId, RegRow)>
 where
     I: IntoIterator<Item = (NodeId, RegRow)>,
@@ -30,16 +26,6 @@ where
     best
 }
 
-/// Merges `op` into `reg` / `set` inside `tx` (§5.4). Does **not** touch `ops`, `vv` or `meta`.
-///
-/// - `Set`: if `op` beats this origin's current `reg` row (by `(order, hlc)`), it replaces
-///   it and the old `(origin, seq)` goes into `superseded` at `now_ms`; otherwise `op`
-///   itself goes into `superseded` and `reg` is untouched.
-///   If `op` *is* this origin's current row (same seq), nothing changes.
-/// - `SetAdd`: inserts the `set` row if absent (the first adder's row is kept).
-///
-/// Opens `reg`, `set` and `superseded` itself and closes them before returning, so the
-/// caller must not hold any of those tables open. Returns true if a `reg`/`set` row changed.
 pub(crate) fn merge_op(
     tx: &WriteTransaction,
     op: &SignedOp,

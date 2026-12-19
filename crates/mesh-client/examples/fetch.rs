@@ -1,12 +1,3 @@
-//! Fetches one page from a mesh service through a client node.
-//!
-//! ```text
-//! fetch join <dir> <ticket> <service> <path>   # join with a client invite, then fetch
-//! fetch open <dir> <service> <path>            # reuse the client joined in <dir>
-//! ```
-//!
-//! Prints the status line, the headers and the body; exits non-zero on an error.
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -17,7 +8,6 @@ use tokio::time::{Instant, sleep};
 
 const USAGE: &str =
     "usage:\n  fetch join <dir> <ticket> <service> <path>\n  fetch open <dir> <service> <path>";
-/// How long to wait for the service to show up in a fresh replica.
 const WAIT: Duration = Duration::from_secs(30);
 
 #[tokio::main]

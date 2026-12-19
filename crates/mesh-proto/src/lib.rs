@@ -1,5 +1,3 @@
-//! Wire/data types for the Meshnode mesh: ids, signed ops, sync messages, invite tickets.
-
 mod httpfwd;
 mod ids;
 mod join;
@@ -28,7 +26,6 @@ pub use version::{ALPN_VERSION, PeerVersion, VERSION_MAX_BYTES, alpn_version};
 
 use serde::{Serialize, de::DeserializeOwned};
 
-/// Format version byte prefixed to every top-level encoded message.
 pub const FORMAT_VERSION: u8 = 1;
 
 #[derive(Debug, thiserror::Error)]
@@ -47,7 +44,6 @@ pub enum ProtoError {
     Ticket(&'static str),
 }
 
-/// Version byte followed by postcard.
 pub fn encode<T: Serialize>(v: &T) -> Vec<u8> {
     let mut out = vec![FORMAT_VERSION];
     if let Ok(b) = postcard::to_allocvec(v) {
@@ -56,7 +52,6 @@ pub fn encode<T: Serialize>(v: &T) -> Vec<u8> {
     out
 }
 
-/// Inverse of [`encode`]. Any `SignedOp` inside is validated (limits, no NUL).
 pub fn decode<T: DeserializeOwned>(b: &[u8]) -> Result<T, ProtoError> {
     let (&ver, rest) = b
         .split_first()
@@ -67,12 +62,10 @@ pub fn decode<T: DeserializeOwned>(b: &[u8]) -> Result<T, ProtoError> {
     decode_body(rest)
 }
 
-/// Plain postcard, no version byte (the encoding of `_mesh` values).
 pub fn encode_raw<T: Serialize>(v: &T) -> Vec<u8> {
     postcard::to_allocvec(v).unwrap_or_default()
 }
 
-/// Inverse of [`encode_raw`], with the same validation as [`decode`].
 pub fn decode_raw<T: DeserializeOwned>(b: &[u8]) -> Result<T, ProtoError> {
     decode_body(b)
 }

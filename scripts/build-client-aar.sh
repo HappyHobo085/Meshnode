@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Usage: scripts/build-client-aar.sh
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

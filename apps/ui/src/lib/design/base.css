@@ -1,5 +1,3 @@
-/* Fonts: bundled variable woff2 under the SIL OFL 1.1 (each font's OFL.txt sits beside it in
-   static/fonts). The CSP forbids remote fonts, so they are served from the app itself. */
 @font-face {
   font-family: "Inter";
   font-style: normal;
@@ -162,7 +160,6 @@ samp,
   font-variant-ligatures: none;
 }
 
-/* Tabular numbers wherever figures update in place (RTT, counts, sizes). */
 .num {
   font-variant-numeric: tabular-nums;
 }
@@ -186,7 +183,6 @@ svg {
   color: var(--ink);
 }
 
-/* Focus: a visible two-tone ring on keyboard focus only. */
 :focus {
   outline: none;
 }
@@ -208,7 +204,6 @@ svg {
   border: 0;
 }
 
-/* Long user text (device names, tags, service names) never widens its container. */
 .truncate {
   min-width: 0;
   overflow: hidden;
@@ -222,7 +217,6 @@ svg {
   overflow-wrap: anywhere;
 }
 
-/* The online dot: a gentle pulse, the one ambient motion in the app. */
 @keyframes mesh-pulse {
   0% {
     box-shadow: 0 0 0 0 var(--ok-soft);
@@ -235,7 +229,6 @@ svg {
   }
 }
 
-/* A member card arriving. */
 @keyframes mesh-arrive {
   from {
     opacity: 0;

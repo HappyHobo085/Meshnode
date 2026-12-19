@@ -47,12 +47,6 @@ import net.meshnode.ffi.status
 import net.meshnode.ffi.stop
 import net.meshnode.ffi.wake
 
-/**
- * The foreground service (type `specialUse`) that owns the in-process node (spec §5.1).
- *
- * Main-thread state: [startInFlight], [pendingStart], [stopping]. The notification text is
- * kept in [lastText] so that `startForeground` never has to call into mesh-ffi.
- */
 class MeshService : Service() {
   private val main = Handler(Looper.getMainLooper())
 
@@ -61,7 +55,6 @@ class MeshService : Service() {
   @Volatile private var stopping = false
   @Volatile private var starting = false
 
-  /** Whether the last status showed a node up (any state but `Stopped`). */
   @Volatile private var nodeUp = false
   @Volatile private var foreground = false
   @Volatile private var lastText = NotificationText.starting()
@@ -76,7 +69,6 @@ class MeshService : Service() {
   private var setUpDone = false
   private var lastStartId = 0
 
-  /** Whether a stop() ran (or runs) for this instance; onDestroy stops the node otherwise. */
   private var stopRan = false
 
   private val powerReceiver = object : BroadcastReceiver() {
@@ -106,7 +98,6 @@ class MeshService : Service() {
     createChannel()
   }
 
-  /** Once, after the first successful startForeground: callbacks, receivers, scheduling. */
   private fun setUp() {
     if (setUpDone) return
     setUpDone = true
@@ -205,7 +196,6 @@ class MeshService : Service() {
     super.onDestroy()
   }
 
-  /** Whether the node is running in this process (a `Stopped` status is not running). */
   fun isNodeRunning(): Boolean =
     try {
       status().state != FfiState.STOPPED
@@ -213,7 +203,6 @@ class MeshService : Service() {
       false
     }
 
-  /** Starts the node (idempotent in Rust); a Stop in progress defers it until done. */
   private fun startNode() {
     if (stopping) {
       pendingStart = true
@@ -264,7 +253,6 @@ class MeshService : Service() {
     if (stopWon && !stopping && !Prefs(this).userStopped) startNode()
   }
 
-  /** The Stop action: `stop()`, persist `user_stopped`, leave the foreground, `stopSelf`. */
   fun userStop() {
     Prefs(this).userStopped = true
     pendingStart = false
@@ -300,7 +288,6 @@ class MeshService : Service() {
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
   }
 
-  /** Re-reads the status and updates the notification (any thread). */
   fun refreshNotification() {
     if (stopping || (starting && !nodeUp)) return
     val s = try {
@@ -409,11 +396,6 @@ class MeshService : Service() {
     powerReceiverRegistered = true
   }
 
-  /**
-   * Reports charging and screen state; it never touches the policy (meshd.toml's, changed
-   * only by `setPowerPolicy` when the user picks one). Serialised, so the last report
-   * carries the latest state.
-   */
   private fun reportPower() {
     powerExecutor.execute {
       try {
@@ -440,7 +422,6 @@ class MeshService : Service() {
     }
   }
 
-  /** Coalesces a burst of callbacks (one switch fires several) into one rebind and wake. */
   private fun onNetworkChange() {
     synchronized(this) {
       networkDebounce?.cancel()
@@ -463,7 +444,6 @@ class MeshService : Service() {
   companion object {
     const val ACTION_STOP = "net.meshnode.app.action.STOP"
 
-    /** The user's Start: the only start that overrides `user_stopped`. */
     const val ACTION_START = "net.meshnode.app.action.START"
     private const val TAG = "Meshnode"
     private const val CHANNEL_ID = "meshnode"
@@ -472,7 +452,6 @@ class MeshService : Service() {
     private const val RESTART_DELAY_MS = 5_000L
     private const val NETWORK_DEBOUNCE_MS = 1_000L
 
-    /** Process-wide scope for calls into mesh-ffi (its async functions are `suspend`). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val powerExecutor = Executors.newSingleThreadExecutor()
@@ -483,10 +462,6 @@ class MeshService : Service() {
 
     fun dataDir(context: Context): File = File(context.filesDir, "meshnode")
 
-    /**
-     * Starts the service if [RestartPolicy] allows it for [trigger]. "Running" means the
-     * node runs in this process; with no service instance it cannot.
-     */
     fun startIfAllowed(context: Context, trigger: RestartPolicy.Trigger): Boolean {
       val app = context.applicationContext
       val prefs = Prefs(app)
@@ -508,11 +483,6 @@ class MeshService : Service() {
       return launch(app)
     }
 
-    /**
-     * Whether Android 12+ will refuse a foreground-service start for [trigger] while the app
-     * has no foreground service: the watchdog always, the restart alarm when it could only
-     * be inexact (an exact alarm is exempt). The battery exemption lifts both.
-     */
     private fun backgroundStartRefused(context: Context, trigger: RestartPolicy.Trigger): Boolean {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
       val exempt = context.getSystemService(PowerManager::class.java)
@@ -526,10 +496,6 @@ class MeshService : Service() {
       }
     }
 
-    /**
-     * `startForegroundService` (with [action], e.g. [ACTION_START]); false when Android
-     * refuses it, in which case a background refusal posts the restart alert.
-     */
     fun launch(context: Context, action: String? = null): Boolean =
       try {
         val intent = Intent(context, MeshService::class.java)
@@ -548,15 +514,10 @@ class MeshService : Service() {
   }
 }
 
-/**
- * What Tauri's `service_start` / `service_stop` commands call. Never throws into Rust and
- * never calls back into mesh-ffi synchronously.
- */
 class ServiceControl(context: Context) : FfiServiceControl {
   private val app = context.applicationContext
   private val main = Handler(Looper.getMainLooper())
 
-  /** Start pressed: clear `user_stopped` and `refused_incompatible`, start the service. */
   override fun startService() {
     try {
       val prefs = Prefs(app)
@@ -570,7 +531,6 @@ class ServiceControl(context: Context) : FfiServiceControl {
     }
   }
 
-  /** Stop pressed: set `user_stopped` and stop the service (and the node). */
   override fun stopService() {
     try {
       Prefs(app).userStopped = true

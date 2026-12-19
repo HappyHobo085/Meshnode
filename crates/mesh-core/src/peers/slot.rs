@@ -1,8 +1,3 @@
-//! The per-peer slot task: dial with backoff, take handed-over connections, keep one
-//! connection by the duplicate rule (spec §6.1) and run the `sync/1` session on it. The
-//! peer's version is probed (`meshnode/version`) once per session and whenever a dial fails
-//! because the peer does not offer this node's sync ALPN (8b spec §5.4).
-
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -21,19 +16,14 @@ use crate::sync::{SessionCtx, SessionEnd, run_session};
 use crate::transport::{PROTOCOL, REMOVED, SHUTDOWN};
 use crate::version;
 
-/// A running session and the connection it runs on.
 struct Live {
     conn: Connection,
-    /// Who dialled `conn`.
     by: NodeId,
     fut: BoxFut<SessionEnd>,
     rounds_at_start: u64,
-    /// When the session on `conn` started.
     since: Instant,
 }
 
-/// Why a dial failed: the error, and whether the peer refused the sync ALPN (it does not
-/// speak this node's sync protocol version).
 struct DialFailed {
     error: String,
     alpn_refused: bool,
@@ -76,7 +66,6 @@ struct SlotTask {
     next_dial: Option<Instant>,
     dialing: Option<BoxFut<Result<Connection, DialFailed>>>,
     live: Option<Live>,
-    /// A `meshnode/version` probe in flight.
     probing: Option<BoxFut<Result<PeerVersion, String>>>,
 }
 
@@ -157,7 +146,6 @@ impl SlotTask {
         }
     }
 
-    /// Applies requests from the rest of the node.
     fn control(&mut self) {
         let (incoming, reset, close) = {
             let mut s = self.slot.lock();
@@ -198,7 +186,6 @@ impl SlotTask {
         }
     }
 
-    /// `resolvable`: dial by bare id when no address record is known.
     fn dial_addr(&self, resolvable: bool) -> Option<EndpointAddr> {
         let (addr, hint) = {
             let s = self.slot.lock();
@@ -232,8 +219,6 @@ impl SlotTask {
         }));
     }
 
-    /// Starts a `meshnode/version` probe unless one is in flight (or the peer is
-    /// partitioned, or has no address).
     fn start_probe(&mut self) {
         if self.probing.is_some() || self.blocked() {
             return;
@@ -301,8 +286,6 @@ impl SlotTask {
         self.backoff = (self.backoff * 2).min(t.backoff_max);
     }
 
-    /// A new connection dialled by `by`: run the session on it unless the current one
-    /// wins the duplicate rule (spec §6.1).
     fn offer(&mut self, conn: Connection, by: NodeId) {
         let (me, peer) = (self.env().me, self.slot.peer);
         match self.live.take() {
@@ -434,7 +417,6 @@ impl SlotTask {
         self.schedule_redial();
     }
 
-    /// Records that this peer closed with `REMOVED`; the node keeps running (spec §4).
     fn note_refused(&self) {
         let peer = self.slot.peer;
         let env = self.env();
@@ -454,7 +436,6 @@ impl SlotTask {
         }
     }
 
-    /// Bookkeeping when the session on `l` is over.
     fn finish(&self, l: Live) {
         l.conn.close(SHUTDOWN, b"session over");
         {

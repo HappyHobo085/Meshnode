@@ -1,5 +1,3 @@
-//! `Node` lifecycle, peer connections and replication between in-process nodes.
-
 mod common;
 
 use std::path::Path;
@@ -30,7 +28,6 @@ fn online(n: &Node, id: NodeId) -> bool {
     n.members().iter().any(|m| m.id == id && m.online)
 }
 
-/// A founder `a` and a member `b` (added by `a` as a host), not yet connected.
 async fn pair(da: &Path, db: &Path, hints_for_b: bool) -> (Node, Node) {
     let a = Node::create_mesh(test_cfg(da, "a").0).await.unwrap();
     let b_id = id_of_dir(db);
@@ -261,9 +258,6 @@ async fn wrong_mesh_refuses_start() {
     assert!(matches!(r, Err(NodeError::WrongMesh)), "{:?}", r.err());
 }
 
-/// Runs a member node on its own runtime in its own thread, so that dropping the runtime
-/// kills it like a process: every task (iroh's connection drivers included) stops at once
-/// and nothing more reaches the wire, not even a stream FIN or a connection close.
 struct CrashableNode {
     id: NodeId,
     addr: NodeAddrBytes,
@@ -273,8 +267,6 @@ struct CrashableNode {
 }
 
 impl CrashableNode {
-    /// Starts the member in `dir`; it becomes ready once connected to `peer` and holding
-    /// `peer`'s address register.
     fn start(dir: std::path::PathBuf, genesis: MeshGenesis, peer: NodeId) -> CrashableNode {
         let (info_tx, info_rx) = std::sync::mpsc::channel();
         let (ready_tx, ready) = std::sync::mpsc::channel::<()>();
@@ -427,8 +419,6 @@ async fn node_handle_cancelled_resolves_on_shutdown() {
     timeout(T, h.clone().cancelled()).await.unwrap();
 }
 
-// ---------------------------------------------------------------- extra protocols
-
 mod extra {
     use std::sync::Arc;
 
@@ -459,7 +449,6 @@ mod extra {
         r.read_to_end(1024).await.unwrap()
     }
 
-    /// `a` (founder, serves `test/echo`) and `b` (member with a hint for `a`), both online.
     async fn echo_pair(da: &Path, db: &Path) -> (Node, Node) {
         let mut ca = test_cfg(da, "a").0;
         let handler: Arc<dyn DynProtocolHandler> = Arc::new(Echo);
@@ -626,7 +615,6 @@ mod extra {
     }
 }
 
-
 mod catch_up {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
@@ -637,9 +625,6 @@ mod catch_up {
 
     const MINUTE: u64 = 60_000;
 
-    /// Connected `a` and `b` with only the incoming-traffic catch-up able to start a round
-    /// once the first one is over: the periodic round and the session's own silence rule
-    /// are an hour away. Returns `b`'s wall clock.
     async fn quiet_pair(
         da: &Path,
         db: &Path,
@@ -648,7 +633,6 @@ mod catch_up {
         quiet_pair_with(da, db, after, None).await
     }
 
-    /// [`quiet_pair`] with `b`'s catch-up hook.
     async fn quiet_pair_with(
         da: &Path,
         db: &Path,
@@ -689,7 +673,6 @@ mod catch_up {
         (a, b, clock_b)
     }
 
-    /// Whether a `RoundComplete` arrives on `rx` within `within`.
     async fn round_within(rx: &mut broadcast::Receiver<NodeEvent>, within: Duration) -> bool {
         let fut = async {
             loop {
@@ -703,7 +686,6 @@ mod catch_up {
         timeout(within, fut).await.is_ok()
     }
 
-    /// `a` writes a key and `b` receives it (inbound `sync/1` traffic on `b`).
     async fn traffic_to_b(a: &Node, b: &Node, key: &str) {
         a.store().set("app", key, b"v".to_vec()).await.unwrap();
         wait_until("key replicated to b", T, || async {
@@ -727,12 +709,9 @@ mod catch_up {
         timeout(T, a.shutdown()).await.unwrap();
     }
 
-    /// Records the start of each catch-up, the drop of the guard its hook returned, and
-    /// how many rounds `b` had completed with `a` at that drop.
     #[derive(Clone, Default)]
     struct Probe {
         log: Arc<StdMutex<Vec<&'static str>>>,
-        /// `b`, once it exists. Taken out before shutdown: the hook lives inside `b`.
         b: Arc<StdMutex<Option<NodeHandle>>>,
         rounds_at_end: Arc<StdMutex<Vec<u64>>>,
     }
@@ -809,9 +788,6 @@ mod catch_up {
         timeout(T, a.shutdown()).await.unwrap();
     }
 
-    /// The other trigger: after the link died, the peer redials the silent node. That peer
-    /// has no session yet when the connection is accepted; the guard must still be held
-    /// until its first round.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn incoming_connection_after_silence_holds_the_guard_until_its_first_round() {
         let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

@@ -16,17 +16,13 @@
   import { RingBuffer } from "../lib/ringbuffer";
 
   interface Entry {
-    /** Arrival number: a stable key. */
     n: number;
     text: string;
     level: Level;
   }
 
-  /** Every row is one line high, so the list can be windowed by arithmetic. */
   const ROW = 20;
-  /** Rows drawn beyond each edge of the viewport, so fast scrolling doesn't flash. */
   const OVERSCAN = 12;
-  /** The viewport height assumed before layout (and in tests, which have none). */
   const FALLBACK_HEIGHT = 600;
 
   const LABEL: Record<Level, string> = {
@@ -40,11 +36,6 @@
   const buffer = new RingBuffer<Entry>(LOG_CAPACITY);
   let seq = 0;
   let lastLevel: Level = "info";
-  /**
-   * The buffer itself is not reactive. A new line bumps `version` only if no bump is waiting
-   * to be read, so a burst of lines costs one state write, not one per line; `seen` (read
-   * by the flush) re-arms it.
-   */
   let version = $state(0);
   let bumpWaiting = false;
   function changed() {
@@ -63,7 +54,6 @@
 
   let paused = $state(false);
   let frozen: Entry[] = $state.raw([]);
-  /** Lines that arrived while paused (plain: read through `seen`). */
   let pendingCount = 0;
   const pending = $derived.by(() => {
     void seen;
@@ -86,12 +76,10 @@
 
   const needle = $derived(query.trim().toLowerCase());
   const filtering = $derived(needle !== "" || LEVELS.some((l) => !shown[l]));
-  /** How many lines the view holds (live, or as frozen by Pause). */
   const total = $derived.by(() => {
     void seen;
     return paused ? frozen.length : buffer.length;
   });
-  /** Only a filter needs every line; otherwise the view reads just its window. */
   const matches: Entry[] | null = $derived.by(() => {
     if (!filtering) return null;
     void seen;
@@ -116,7 +104,6 @@
     return paused ? frozen.slice(from, to) : buffer.slice(from, to);
   });
 
-  /** One element per row the viewport can show, plus the overscan on each side. */
   const pool = $derived(Array.from({ length: rowsInView + 2 * OVERSCAN }, (_, i) => i));
   const rowEls: (HTMLElement | undefined)[] = [];
   function row(slot: number) {
@@ -128,8 +115,6 @@
     };
   }
 
-  /** Draws one line into a pooled row: plain text, or text with the search hits marked
-   *  (built from DOM nodes, never HTML strings). */
   function paint(el: HTMLElement, entry: Entry | undefined, q: string) {
     if (!entry) {
       if (!el.hidden) {
@@ -174,10 +159,6 @@
       : `${total.toLocaleString()} ${total === 1 ? "line" : "lines"}`,
   );
 
-  /**
-   * Set while (re)connecting: the lines on screen stay until the new stream's first line
-   * arrives, so a Resume that fails again keeps the lines that explain the disconnect.
-   */
   let replaceOnFirstLine = false;
 
   function onLine(text: string) {
@@ -203,7 +184,6 @@
     );
   }
 
-  /** "Disconnected — Resume": reconnect and follow again (a paused view would stay frozen). */
   function resume() {
     if (paused) {
       paused = false;
@@ -214,7 +194,6 @@
     connect();
   }
 
-  /** Set while the page is hidden and its follow was ended for that reason. */
   let suspended = false;
 
   onMount(() => {

@@ -1,5 +1,3 @@
-//! How the UI reaches a daemon.
-
 use std::future::Future;
 use std::sync::Arc;
 
@@ -15,12 +13,8 @@ use crate::source::FileSource;
 pub trait AdminTransport: Send + Sync + 'static {
     async fn request(&self, req: AdminRequest) -> Result<AdminResponse, UiError>;
 
-    /// Runs a line-streaming request (`LogsTail`, `Probe`), sending each line to `tx`.
-    /// Returns when the daemon ends the request, or when `tx` is closed (the connection
-    /// is then dropped).
     async fn stream(&self, req: AdminRequest, tx: mpsc::Sender<String>) -> Result<(), UiError>;
 
-    /// Deploys a static site read from `src`. `progress` gets the cumulative bytes read.
     async fn deploy_static(
         &self,
         name: String,
@@ -30,12 +24,10 @@ pub trait AdminTransport: Send + Sync + 'static {
     ) -> Result<AdminResponse, UiError>;
 }
 
-/// Reports `done` bytes without waiting; a full channel just skips this update.
 pub(crate) fn report(progress: &mpsc::Sender<u64>, done: u64) {
     let _ = progress.try_send(done);
 }
 
-/// Reads every listed file through `src` (blocking), reporting progress.
 fn read_all(
     src: &mut dyn FileSource,
     metas: &[FileMeta],
@@ -52,10 +44,8 @@ fn read_all(
     Ok(out)
 }
 
-/// Android picks a transport per call (the node may be stopped).
 pub type TransportFn = Arc<dyn Fn() -> Arc<dyn AdminTransport> + Send + Sync>;
 
-/// A daemon living in this process.
 pub struct InProcessTransport(pub InProcessAdmin);
 
 #[async_trait]
@@ -108,10 +98,6 @@ impl AdminTransport for InProcessTransport {
     }
 }
 
-/// Runs every call of `inner` on the runtime of `handle`, and awaits it from wherever it is
-/// called: an in-process daemon's requests spawn tasks that must live on the daemon's own
-/// runtime, not on the caller's (the Android webview's commands run on Tauri's). Dropping a
-/// call aborts it there, as dropping it in place would.
 pub struct OnRuntime {
     handle: tokio::runtime::Handle,
     inner: Arc<dyn AdminTransport>,
@@ -165,7 +151,6 @@ impl AdminTransport for OnRuntime {
     }
 }
 
-/// No node is running: every request fails with `NotRunning`.
 pub struct NoNode;
 
 #[async_trait]

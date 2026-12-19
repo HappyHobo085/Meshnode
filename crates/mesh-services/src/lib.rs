@@ -1,7 +1,3 @@
-//! Meshnode services: manifests in `_mesh`, deploy/undeploy/purge, and the KV adapter that
-//! gives each service its namespace of the replicated store; placement, the deployer that
-//! fetches and loads what this node runs, request dispatch and status.
-
 mod deployer;
 mod dispatch;
 mod error;

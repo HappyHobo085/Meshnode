@@ -1,5 +1,3 @@
-//! The localhost HTTP/1.1 server (spec §4.1): listeners, per-request routing, limits.
-
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -28,28 +26,14 @@ use crate::forward::Forwarder;
 use crate::routing::{Target, normalize_host, route_main, route_mapped};
 use crate::status_page::Snapshot;
 
-/// Open connections across all listeners. Past this, accepted connections wait (unserved)
-/// for a free slot.
 const MAX_CONNECTIONS: usize = 256;
-/// Time to receive a request's headers, counted from the end of the previous response (or
-/// the connection's start), so it is also the keep-alive idle timeout.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
-/// Time to receive a request's body.
 const BODY_READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// Request body cap (spec §4.1): 64 MiB.
 const MAX_BODY: u64 = 64 * 1024 * 1024;
-/// How long shutdown waits for in-flight connections before cutting them off.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-/// Lingering close: how long a finished connection keeps reading (and discarding) after
-/// its FIN. Far above a loopback round trip plus client scheduling, short enough that a
-/// client which never stops sending holds a connection slot only briefly.
 const LINGER_TIME: Duration = Duration::from_secs(2);
-/// Lingering close: the most it discards. Covers the tail a client already has in flight
-/// when it sees the response (socket buffers are a few MiB), while bounding the work a
-/// client that ignores the response can make the gateway do.
 const LINGER_MAX_BYTES: usize = 4 * 1024 * 1024;
 
-/// The server's time limits; tests shorten them.
 #[derive(Clone, Copy)]
 struct Timeouts {
     header_read: Duration,
@@ -69,7 +53,6 @@ struct Shared {
     addrs: Vec<(SocketAddr, Option<String>)>,
 }
 
-/// The running gateway. [`Gateway::shutdown`] releases everything it holds.
 pub struct Gateway {
     addrs: Vec<(SocketAddr, Option<String>)>,
     cancel: CancellationToken,
@@ -77,8 +60,6 @@ pub struct Gateway {
 }
 
 impl Gateway {
-    /// Binds the main listener (failure is an error) and one per port mapping (failure is
-    /// logged and skipped), then serves until [`Gateway::shutdown`].
     pub async fn start(
         cfg: GatewayConfig,
         forwarder: Forwarder,
@@ -88,8 +69,6 @@ impl Gateway {
         Self::start_inner(cfg, forwarder, node, services, TIMEOUTS).await
     }
 
-    /// [`Gateway::start`] with custom header-read (also keep-alive idle) and body-read
-    /// timeouts.
     #[cfg(any(test, feature = "test-hooks"))]
     pub async fn start_with_timeouts(
         cfg: GatewayConfig,
@@ -164,14 +143,10 @@ impl Gateway {
         })
     }
 
-    /// The bound listeners: the main one (`None`) first, then each mapped port with its
-    /// service.
     pub fn local_addrs(&self) -> Vec<(SocketAddr, Option<String>)> {
         self.addrs.clone()
     }
 
-    /// Stops accepting, lets in-flight requests finish (at most a few seconds), and drops
-    /// every reference to the forwarder, node handle and services.
     pub async fn shutdown(mut self) {
         self.cancel.cancel();
         for t in std::mem::take(&mut self.tasks) {
@@ -268,11 +243,6 @@ async fn serve_conn(
     }
 }
 
-/// Lingering close (as nginx and Apache do). Closing a socket that still has unread
-/// request data makes the OS send a reset, and a reset can discard a response the client
-/// has received but not yet read (Windows does) -- e.g. a `413` sent while the client is
-/// still uploading. So: send our FIN, then read and discard until the client closes, or
-/// [`LINGER_TIME`] or [`LINGER_MAX_BYTES`] runs out, whichever comes first.
 async fn linger(mut stream: TcpStream) {
     let _ = stream.shutdown().await;
     let mut buf = vec![0u8; 64 * 1024];
@@ -310,9 +280,6 @@ async fn handle(
     Ok(route(&shared, mapped.as_deref(), req).await)
 }
 
-/// The request's Host: the single Host header, or the authority of an absolute-form
-/// target. `None` (answered `400`) if there is neither, several Host headers, or an
-/// absolute-form authority that differs from the Host header.
 fn request_host(req: &Request<Incoming>) -> Option<String> {
     let mut hosts = req.headers().get_all(header::HOST).iter();
     let header_host = match (hosts.next(), hosts.next()) {

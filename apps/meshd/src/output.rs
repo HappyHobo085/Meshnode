@@ -1,13 +1,9 @@
-//! Plain-text output: aligned tables and the views' one-line forms.
-
 use std::fmt::{self, Write as _};
 use std::io::{self, Write as _};
 
 use mesh_admin::{LocalStateView, MemberInfoView, ServiceInfoView, ServiceKindView, StatusInfo};
 use mesh_proto::{NodeId, Placement, Role};
 
-/// Writes to stdout; a closed pipe (`meshd members | head -0`) ends the process quietly
-/// instead of panicking.
 pub fn write_stdout(args: fmt::Arguments<'_>, newline: bool) {
     let mut out = io::stdout().lock();
     let mut r = out.write_fmt(args);
@@ -26,25 +22,20 @@ pub fn write_stdout(args: fmt::Arguments<'_>, newline: bool) {
     }
 }
 
-/// `println!` that survives a closed pipe.
 macro_rules! say {
     ($($arg:tt)*) => { $crate::output::write_stdout(format_args!($($arg)*), true) };
 }
 
-/// `print!` that survives a closed pipe.
 macro_rules! say_raw {
     ($($arg:tt)*) => { $crate::output::write_stdout(format_args!($($arg)*), false) };
 }
 
 pub(crate) use {say, say_raw};
 
-/// Full lowercase hex of a node id (what `remove` and `--nodes` match prefixes of).
 pub fn node_hex(id: &NodeId) -> String {
     hex::encode(id.0)
 }
 
-/// Rows under a header, columns padded to their widest cell and separated by two spaces.
-/// The last column is not padded.
 pub fn table(header: &[&str], rows: &[Vec<String>]) -> String {
     let cols = header.len();
     let mut widths: Vec<usize> = header.iter().map(|h| h.chars().count()).collect();
@@ -243,8 +234,6 @@ pub fn format_bytes(n: u64) -> String {
     }
 }
 
-/// A QR code as dense unicode blocks (two module rows per text row), or `None` when the
-/// text does not fit in one.
 pub fn qr_text(text: &str) -> Option<String> {
     let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
     Some(
@@ -254,20 +243,17 @@ pub fn qr_text(text: &str) -> Option<String> {
     )
 }
 
-/// The round-trip time of a probe line `seq=<n> ms=<rtt>`; `None` for an error line.
 pub fn probe_sample(line: &str) -> Option<f64> {
     line.split_whitespace()
         .find_map(|w| w.strip_prefix("ms="))
         .and_then(|v| v.parse().ok())
 }
 
-/// The nearest-rank `pct`th percentile of `sorted` (ascending, not empty).
 fn percentile(sorted: &[f64], pct: f64) -> f64 {
     let rank = (pct / 100.0 * sorted.len() as f64).ceil() as usize;
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
-/// `p50=<ms> p95=<ms> max=<ms> failed=<k>/<total>` over the successful samples `ms`.
 pub fn probe_summary(ms: &[f64], total: usize) -> String {
     let failed = total.saturating_sub(ms.len());
     let mut sorted = ms.to_vec();

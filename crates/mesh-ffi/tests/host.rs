@@ -1,6 +1,3 @@
-//! Host-side tests of the UniFFI surface (no JNI). The `Host` is process-global, so the
-//! tests run one at a time (`SERIAL`) and each leaves it stopped.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,7 +7,6 @@ use tempfile::TempDir;
 
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Takes the test lock and makes sure no earlier (failed) test left the host running.
 async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
     let guard = SERIAL.lock().await;
     mesh_ffi::stop().await;
@@ -199,8 +195,6 @@ async fn status_when_stopped() {
         .unwrap();
 }
 
-/// The Android shell's transport: an `InProcessAdmin` only while the daemon is live, used
-/// on the host's runtime.
 #[tokio::test]
 async fn in_process_admin_none_when_stopped_some_when_running() {
     let _g = serial().await;
@@ -360,8 +354,6 @@ two
     assert!(matches!(end, AdminResponse::Error { .. }), "{end:?}");
 }
 
-/// The Tauri `status` command hands `FfiStatus` to the placeholder page as JSON: snake_case
-/// fields and the state as its variant name.
 #[test]
 fn status_serializes_for_the_webview() {
     let status = mesh_ffi::FfiStatus {

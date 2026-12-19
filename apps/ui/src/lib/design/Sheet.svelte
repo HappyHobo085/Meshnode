@@ -8,10 +8,8 @@
     open: boolean;
     title: string;
     onclose: () => void;
-    /** Wide sheets (service detail, deploy) get more room on desktop. */
     wide?: boolean;
     children: Snippet;
-    /** Actions pinned to the sheet's bottom edge. */
     footer?: Snippet;
   }
   let { open, title, onclose, wide = false, children, footer }: Props = $props();

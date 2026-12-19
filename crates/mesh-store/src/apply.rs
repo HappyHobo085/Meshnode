@@ -1,12 +1,3 @@
-//! Remote apply pipeline (§5.3), held-back (`pending`) ops, and change events.
-//!
-//! Every remote op goes through the steps of §5.3 inside one write transaction, in this
-//! order: mesh check and signature → duplicate / equivocation (against `ops` **and**
-//! `pending`) → `Clock::observe` (skew defers) → removal cutoff (`removed` table) →
-//! `Acceptor::judge` → gap check against `vv[origin]` → merge, record, advance the vv,
-//! and drain this origin's now-unblocked `pending` ops (each re-running observe, the
-//! removal check and judge).
-
 use crate::error::StoreError;
 use crate::removal::is_cutoff_exempt;
 use crate::tables::{
@@ -17,55 +8,35 @@ use mesh_hlc::{Clock, WallClock};
 use mesh_proto::{MeshId, NodeId, OpBody, Payload, SignedOp};
 use redb::{ReadableTable, WriteTransaction};
 
-/// Pending ops older than this (by `first_seen_ms`) are dropped by `retry_pending`.
 pub const PENDING_TTL_MS: u64 = 86_400_000;
 
-/// Capacity of the change-event broadcast channel.
 pub(crate) const EVENT_CAPACITY: usize = 1024;
 
-/// The acceptor's judgement of a remote op's origin.
-///
-/// Narrower than sub-spec §5.2: there is no `Invalid`, because the removal cutoff is
-/// checked inside the store (the `removed` table), so the acceptor judges membership only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Valid,
-    /// The origin is not a member (yet); the op is held in `pending`.
     UnknownOrigin,
 }
 
-/// Decides whether a remote op's origin is acceptable (implemented by `mesh-core`).
-///
-/// **Contract:** `judge` runs *inside* the store's write transaction, with the store's
-/// clock mutex held (from `apply`, `apply_batch`, `apply_covered` and `retry_pending`). It
-/// must read the store only through the given [`ReadView`] and must never call any
-/// [`Store`] method: a writing method would deadlock on the clock mutex, and a reading
-/// one would open a separate read transaction that does not see the batch's uncommitted
-/// writes. It should be quick and must not block (it delays every other writer).
 pub trait Acceptor: Send + Sync {
     fn judge(&self, op: &OpBody, view: &ReadView<'_>) -> Verdict;
 }
 
-/// Read access to the store from inside the apply transaction (sees earlier writes of
-/// the same transaction, e.g. a membership op drained or batched just before).
 pub struct ReadView<'a> {
     tx: &'a WriteTransaction,
 }
 
 impl ReadView<'_> {
-    /// The live value of `ns/key`, or `None` if absent or deleted.
     pub fn get(&self, ns: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let reg = self.tx.open_table(REG)?;
         Ok(read::reg_entry_in(&reg, ns, key)?.and_then(|e| e.value))
     }
 
-    /// True if `member` is in the add-only set `ns/set`.
     pub fn set_contains(&self, ns: &str, set: &str, member: &[u8]) -> Result<bool, StoreError> {
         let table = self.tx.open_table(SET)?;
         read::set_contains_in(&table, ns, set, member)
     }
 
-    /// As [`Store::set_members`], inside the transaction.
     pub fn set_members(
         &self,
         ns: &str,
@@ -77,7 +48,6 @@ impl ReadView<'_> {
         read::set_members_in(&table, ns, set, start_after, limit)
     }
 
-    /// As [`Store::list_keys`], inside the transaction.
     pub fn list_keys(
         &self,
         ns: &str,
@@ -90,33 +60,23 @@ impl ReadView<'_> {
     }
 }
 
-/// Result of [`Store::apply`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// Merged, recorded and counted in the version vector.
     Applied,
-    /// Already have it (identical op stored or pending, or its seq is already covered).
     Duplicate,
-    /// Held in `pending`; `retry_pending` (or a later op filling the gap) applies it.
     Deferred(DeferReason),
-    /// Above its removed origin's cutoff: stored marked invalid (covered), not merged.
     Ignored,
-    /// Not stored and not counted.
     Rejected(RejectReason),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeferReason {
-    /// A lower seq of the same origin is missing.
     Gap,
-    /// The acceptor does not know the origin yet.
     UnknownOrigin,
-    /// The op's HLC is more than `MAX_SKEW_MS` ahead of our wall clock.
     Skew,
 }
 
 impl DeferReason {
-    /// `PendingRow::reason` encoding.
     pub(crate) fn code(self) -> u8 {
         match self {
             DeferReason::Gap => 0,
@@ -128,38 +88,24 @@ impl DeferReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RejectReason {
-    /// The signature does not verify.
     BadSig,
-    /// The op belongs to another mesh.
     WrongMesh,
-    /// A different op with the same `(origin, seq)` is already stored or pending.
     Equivocation,
 }
 
-/// A change to the store, published after the transaction that made it commits.
-///
-/// Change events are **lossy**: they go through a bounded broadcast channel, and a
-/// receiver that falls behind gets `RecvError::Lagged` and misses events. On `Lagged`,
-/// rescan whatever state the receiver derives from the store. Events carry no data, only
-/// what changed; re-delivering work is safe because `on_removal` and `retry_pending` are
-/// idempotent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub ns: String,
     pub kind: ChangeKind,
-    /// True for this node's own writes, false for applied remote ops.
     pub local: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeKind {
-    /// A register key.
     Key(String),
-    /// An add-only set.
     Set(String),
 }
 
-/// The change event for a merged op.
 pub(crate) fn change_for(op: &OpBody, local: bool) -> Change {
     match &op.payload {
         Payload::Set { ns, key, .. } => Change {
@@ -175,7 +121,6 @@ pub(crate) fn change_for(op: &OpBody, local: bool) -> Change {
     }
 }
 
-/// `vv[origin]` (0 if absent).
 pub(crate) fn vv_get(tx: &WriteTransaction, origin: &NodeId) -> Result<u64, StoreError> {
     let vv = tx.open_table(VV)?;
     match vv.get(keys::origin_key(origin).as_slice())? {
@@ -193,7 +138,6 @@ pub(crate) fn vv_set(tx: &WriteTransaction, origin: &NodeId, seq: u64) -> Result
     Ok(())
 }
 
-/// `removed[origin]`: the origin's effective removal cutoff seq, if it was removed.
 pub(crate) fn removed_get(
     tx: &WriteTransaction,
     origin: &NodeId,
@@ -205,7 +149,6 @@ pub(crate) fn removed_get(
     }
 }
 
-/// Inserts `op` into `ops`.
 pub(crate) fn insert_op(
     tx: &WriteTransaction,
     op: &SignedOp,
@@ -225,19 +168,12 @@ pub(crate) fn insert_op(
     Ok(())
 }
 
-/// The apply pipeline over one write transaction. Collects the `Change`s to publish
-/// after commit and counts applied ops.
-///
-/// Callers hold the store's clock lock for the whole transaction and must not keep any
-/// table open while calling into it.
 pub(crate) struct Pipeline<'a, W: WallClock> {
     tx: &'a WriteTransaction,
     clock: &'a mut Clock<W>,
     acc: &'a dyn Acceptor,
     mesh: MeshId,
-    /// This node: echoes of its own ops must raise `meta.next_seq`.
     node: NodeId,
-    /// Wall time at the start of the transaction (`received_ms`, `first_seen_ms`, merge time).
     now_ms: u64,
     pub(crate) changes: Vec<Change>,
     pub(crate) applied: usize,
@@ -264,7 +200,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         }
     }
 
-    /// All of §5.3 for a newly received op.
     pub(crate) fn admit(&mut self, op: SignedOp) -> Result<Outcome, StoreError> {
         if op.body.mesh != self.mesh {
             return Ok(Outcome::Rejected(RejectReason::WrongMesh));
@@ -294,7 +229,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         Ok(out)
     }
 
-    /// The op held in `ops` or `pending` under `(origin, seq)`, if any.
     fn stored_or_pending(&self, origin: &NodeId, seq: u64) -> Result<Option<SignedOp>, StoreError> {
         let k = keys::op_key(origin, seq);
         {
@@ -310,8 +244,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         }
     }
 
-    /// Steps 3–7 for an op that is in neither `ops` nor `pending` (does not drain).
-    /// A deferral stores the op in `pending` with `first_seen_ms`.
     fn step(&mut self, op: SignedOp, first_seen_ms: u64) -> Result<Outcome, StoreError> {
         let (origin, seq) = (op.body.origin, op.body.seq);
         let vv = vv_get(self.tx, &origin)?;
@@ -365,16 +297,11 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         Ok(Outcome::Applied)
     }
 
-    /// Inserts `op` into `ops`. If it is one of this node's own ops (echoed back after
-    /// a DB loss or re-bootstrap) at or above `next_seq`, raises `next_seq` past it in
-    /// the same transaction so a later local write never reuses its seq.
     fn record(&mut self, op: &SignedOp, invalid: bool) -> Result<(), StoreError> {
         insert_op(self.tx, op, self.now_ms, invalid)?;
         self.raise_next_seq(op)
     }
 
-    /// If `op` is one of this node's own ops at or above `next_seq`, raises `next_seq`
-    /// past it, so a later local write never reuses its seq.
     fn raise_next_seq(&mut self, op: &SignedOp) -> Result<(), StoreError> {
         if op.body.origin == self.node {
             let mut m = self.tx.open_table(META)?;
@@ -390,7 +317,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         Ok(())
     }
 
-    /// Stores `op` in `pending`. An own op held there also raises `next_seq` past it.
     fn defer(
         &mut self,
         op: SignedOp,
@@ -409,10 +335,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         Ok(Outcome::Deferred(reason))
     }
 
-    /// Step 7's loop for `origin`: drops `pending` entries already covered by `vv[origin]`,
-    /// then repeatedly advances the vv over an op already stored at `vv + 1` (an invalid
-    /// op stored ahead of a gap) or takes `pending[(origin, vv + 1)]` and re-runs steps
-    /// 3–7 on it, keeping its `first_seen_ms`. Stops at the first missing or re-deferred op.
     pub(crate) fn drain(&mut self, origin: NodeId) -> Result<(), StoreError> {
         let mut vv = vv_get(self.tx, &origin)?;
         self.drop_covered_pending(&origin, vv)?;
@@ -440,7 +362,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         Ok(())
     }
 
-    /// Removes `pending[(origin, 1..=vv)]`: those seqs are already covered.
     fn drop_covered_pending(&mut self, origin: &NodeId, vv: u64) -> Result<(), StoreError> {
         if vv == 0 {
             return Ok(());
@@ -457,9 +378,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
         Ok(())
     }
 
-    /// `retry_pending`: walks `pending` in key order. Entries older than
-    /// [`PENDING_TTL_MS`] are dropped (logged); the rest are re-run through steps 3–7
-    /// (and drained on success). Entries already drained by an earlier one are skipped.
     pub(crate) fn retry_all(&mut self) -> Result<(), StoreError> {
         let all: Vec<Vec<u8>> = {
             let pending = self.tx.open_table(PENDING)?;
@@ -499,11 +417,6 @@ impl<'a, W: WallClock> Pipeline<'a, W> {
 }
 
 impl<W: WallClock> Store<W> {
-    /// Applies a remote op (§5.3) in one write transaction and publishes its changes
-    /// after commit. See [`Outcome`] for the possible results.
-    ///
-    /// Errors: `Proto` if a (hand-built) op fails `OpBody::validate`; `Io`/`Full`/`Corrupt`
-    /// from the database.
     pub fn apply(&self, op: SignedOp, acc: &dyn Acceptor) -> Result<Outcome, StoreError> {
         let mut clock = self.lock_clock();
         let tx = self.db.begin_write()?;
@@ -521,15 +434,6 @@ impl<W: WallClock> Store<W> {
         Ok(out)
     }
 
-    /// Applies `ops` in order in **one** write transaction (Ruling R17): the outcomes and
-    /// the resulting state are exactly those of calling [`Store::apply`] on each op in
-    /// turn (later ops see the effects of earlier ones, including drains), but with one
-    /// commit and one fsync for the whole batch. Change events are published after the
-    /// commit, in the same order sequential applies would publish them.
-    ///
-    /// Errors: as [`Store::apply`]; an error aborts the whole batch (nothing of it is
-    /// committed), whereas sequential applies would have kept the ops before the failing
-    /// one.
     pub fn apply_batch(
         &self,
         ops: Vec<SignedOp>,
@@ -560,10 +464,6 @@ impl<W: WallClock> Store<W> {
         Ok(outs)
     }
 
-    /// Retries every `pending` op in key order (after a membership change, and about once
-    /// a minute so resolved skew is picked up). Returns how many ops were applied,
-    /// including ones unblocked behind them. Entries that still can't be applied stay with
-    /// their original `first_seen_ms`; entries first seen more than 24 h ago are dropped.
     pub fn retry_pending(&self, acc: &dyn Acceptor) -> Result<usize, StoreError> {
         let mut clock = self.lock_clock();
         let tx = self.db.begin_write()?;
@@ -577,20 +477,16 @@ impl<W: WallClock> Store<W> {
         Ok(applied)
     }
 
-    /// Subscribes to change events (capacity 1024). Lossy: a slow receiver sees `Lagged`
-    /// and must rescan; see [`Change`].
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Change> {
         self.events.subscribe()
     }
 
-    /// Publishes committed changes. Having no subscriber is not an error.
     pub(crate) fn publish(&self, changes: Vec<Change>) {
         for c in changes {
             let _ = self.events.send(c);
         }
     }
 
-    /// `vv[origin]` (0 if absent). Test helper (`test-hooks` feature).
     #[cfg(any(test, feature = "test-hooks"))]
     #[doc(hidden)]
     pub fn vv_of(&self, origin: NodeId) -> Result<u64, StoreError> {
@@ -603,7 +499,6 @@ impl<W: WallClock> Store<W> {
         }
     }
 
-    /// Number of `pending` entries. Test helper (`test-hooks` feature).
     #[cfg(any(test, feature = "test-hooks"))]
     #[doc(hidden)]
     pub fn pending_len(&self) -> Result<u64, StoreError> {

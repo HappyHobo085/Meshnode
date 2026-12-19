@@ -1,6 +1,3 @@
-//! The daemon (spec §6.3): a node with its services, the localhost gateway and the admin
-//! API, or, without a mesh yet, the admin API alone. It answers every admin request.
-
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
@@ -32,19 +29,13 @@ mod requests;
 
 use requests::Fail;
 
-/// The whole shutdown (spec §6.3).
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(20);
 const ADMIN_STOP: Duration = Duration::from_secs(3);
 const GATEWAY_STOP: Duration = Duration::from_secs(6);
-/// How long to wait for the last other holders of the services (a WASM blocking thread, an
-/// in-flight `httpfwd` request) to let go.
 const SERVICES_RELEASE: Duration = Duration::from_secs(3);
 const SERVICES_STOP: Duration = Duration::from_secs(3);
-/// How long [`Daemon::wake`] waits for the catch-up.
 const WAKE_LIMIT: Duration = Duration::from_secs(10);
-/// How long shutdown waits for a pending save of the power policy.
 const POLICY_SAVE: Duration = Duration::from_secs(3);
-/// Entries of the data directory that `ResetIdentity` keeps.
 const KEPT_ON_RESET: [&str; 4] = [CONFIG_FILE, "logs", "admin.sock", LOCK_FILE];
 
 #[derive(Debug, thiserror::Error)]
@@ -66,10 +57,6 @@ pub enum DaemonError {
 }
 
 impl DaemonError {
-    /// True when the data (or `meshd.toml`) was written by an incompatible Meshnode
-    /// version or is invalid for this one: the daemon must refuse, not retry. In
-    /// `meshd.toml` that is an unparsable file or unknown key (`Parse`) and a value this build
-    /// does not accept (`Invalid`, e.g. one a newer build added); failing to read it is not.
     pub fn is_incompatible(&self) -> bool {
         matches!(
             self,
@@ -79,10 +66,6 @@ impl DaemonError {
     }
 }
 
-/// After a failed start: when `err` is an incompatible-data refusal, its message goes to
-/// `<data_dir>/start-error.txt` for `meshd status` and the desktop app; any other failure
-/// removes the file, so it never names a stale cause. Hosts that load `meshd.toml`
-/// themselves call this for a load error too.
 pub fn record_start_failure(data_dir: &Path, err: &DaemonError) {
     let r = if err.is_incompatible() {
         paths::write_start_error(data_dir, &err.to_string())
@@ -94,7 +77,6 @@ pub fn record_start_failure(data_dir: &Path, err: &DaemonError) {
     }
 }
 
-/// Settings that only tests change.
 #[derive(Clone, Default)]
 struct StartOptions {
     timings: Timings,
@@ -106,7 +88,6 @@ struct StartOptions {
     wall: Option<mesh_core::DynClock>,
 }
 
-/// Test-only start settings for [`Daemon::start_with`].
 #[cfg(feature = "test-hooks")]
 #[derive(Clone)]
 pub struct TestOptions {
@@ -114,13 +95,11 @@ pub struct TestOptions {
     pub bind_addr: Option<SocketAddr>,
     pub deployer: mesh_services::DeployerTimings,
     pub host: HostOptions,
-    /// The node's wall clock (`None`: the system clock).
     pub wall: Option<mesh_core::DynClock>,
 }
 
 #[cfg(feature = "test-hooks")]
 impl TestOptions {
-    /// Fast node timings, the node bound to `127.0.0.1:0`, quick deployer rescans.
     pub fn fast() -> TestOptions {
         TestOptions {
             timings: Timings::fast_for_tests(),
@@ -136,50 +115,34 @@ impl TestOptions {
     }
 }
 
-/// What an embedding host shows (Android notification, placeholder page).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostStatus {
     pub state: DaemonState,
-    /// Hex, while a node runs.
     pub node_id: Option<String>,
-    /// The mesh id in hex (a mesh has no other name), while a node runs.
     pub mesh_name: Option<String>,
-    /// The services this node serves itself (ready here).
     pub services_hosted: u32,
-    /// Other members online.
     pub peers_online: u32,
-    /// The gateway's listening ports: the main one first, then the mapped ones.
     pub gateway_ports: Vec<u16>,
 }
 
-/// A running daemon. Stop it with [`Daemon::shutdown`] or [`Daemon::run_until`].
 pub struct Daemon {
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    /// Held for the daemon's lifetime (taken first in `start`).
     _lock: DataLock,
     data_dir: PathBuf,
     endpoint: Endpoint,
     opts: StartOptions,
-    /// Serializes changes of `meshd.toml`.
     cfg: tokio::sync::Mutex<HostConfig>,
-    /// Serializes Init, Join, ResetIdentity and shutdown.
     transition: tokio::sync::Mutex<()>,
     run: RwLock<Option<Running>>,
-    /// The running node, for the synchronous [`AdminBackend::state`].
     handle: Mutex<Option<NodeHandle>>,
-    /// The gateway's listeners while it runs: the main one (`None`) first.
     gateway_addrs: Mutex<Vec<(SocketAddr, Option<String>)>>,
     admin: Mutex<Option<AdminServer>>,
-    /// The runtime the daemon started on (for work started from synchronous calls).
     rt: tokio::runtime::Handle,
-    /// The power state and wake locks; applied to every node started.
     power: Arc<Power>,
-    /// `[android] periodic_wake_s`, as started.
     periodic_wake_s: u32,
-    /// The latest save of `[android] power` started by `set_power`.
     policy_save: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -189,7 +152,6 @@ impl Drop for Inner {
     }
 }
 
-/// The node and what runs on it.
 struct Running {
     node: Node,
     services: Arc<Services>,
@@ -197,18 +159,13 @@ struct Running {
     slot: HttpFwdSlot,
 }
 
-/// How [`Inner::stop_node`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stopped {
-    /// Nothing runs any more (or nothing ran).
     Clean,
-    /// The node was stopped, but the services were still in use and were not shut down.
     ServicesInUse,
-    /// The node could not be taken in time: it may still be running.
     Busy,
 }
 
-/// How the node comes up.
 enum How {
     Open,
     Create,
@@ -220,14 +177,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Daemon {
-    /// Prepares the data directory (creating it, emptying `tmp/`), then, if it holds a
-    /// mesh, starts the node, its services and the gateway; finally serves the admin API.
-    /// Without a mesh only the admin API runs (`Uninitialised`) until `Init` or `Join`.
     pub async fn start(data_dir: PathBuf, cfg: HostConfig) -> Result<Daemon, DaemonError> {
         Self::start_opts(data_dir, cfg, HostOptions::default()).await
     }
 
-    /// [`Daemon::start`] with host-specific options.
     pub async fn start_opts(
         data_dir: PathBuf,
         cfg: HostConfig,
@@ -240,7 +193,6 @@ impl Daemon {
         Self::start_inner(data_dir, cfg, opts).await
     }
 
-    /// [`Daemon::start`] with test timings and bindings.
     #[cfg(feature = "test-hooks")]
     pub async fn start_with(
         data_dir: PathBuf,
@@ -257,8 +209,6 @@ impl Daemon {
         Self::start_inner(data_dir, cfg, opts).await
     }
 
-    /// [`Daemon::start_serving`], then `start-error.txt` recorded (an incompatible
-    /// refusal) or removed (a successful start or any other failure).
     async fn start_inner(
         data_dir: PathBuf,
         cfg: HostConfig,
@@ -350,24 +300,19 @@ impl Daemon {
         Ok(Daemon { inner })
     }
 
-    /// The admin endpoint this daemon serves.
     pub fn endpoint(&self) -> &Endpoint {
         &self.inner.endpoint
     }
 
-    /// The gateway's main listener, while it runs.
     pub fn gateway_addr(&self) -> Option<SocketAddr> {
         lock(&self.inner.gateway_addrs).first().map(|(a, _)| *a)
     }
 
-    /// Waits for `shutdown` (Ctrl-C, SIGTERM, a service stop), then shuts down.
     pub async fn run_until(self, shutdown: impl Future<Output = ()>) {
         shutdown.await;
         self.shutdown().await;
     }
 
-    /// Stops accepting admin connections, then stops the gateway, the services and the
-    /// node, within 20 s.
     pub async fn shutdown(self) {
         let deadline = Instant::now() + SHUTDOWN_LIMIT;
         let inner = self.inner;
@@ -396,11 +341,6 @@ impl Daemon {
         info!("meshd stopped");
     }
 
-    /// Catches up now (Android: alarm, network change, boot, incoming push): redials and
-    /// syncs with every connected peer, for at most 10 s (the rest goes on in the
-    /// background). Holds the `"catchup"` wake lock meanwhile and, on an alarm, the
-    /// `"alarm"` lock for its timeout, as the power policy says. Without a running node it
-    /// does nothing.
     pub async fn wake(&self, reason: WakeReason) -> WakeOutcome {
         let inner = &self.inner;
         let run = inner.run.read().await;
@@ -420,17 +360,10 @@ impl Daemon {
         outcome
     }
 
-    /// The device's network changed: rebinds and redials now. Without a running node it
-    /// does nothing.
     pub fn network_changed(&self) {
         self.inner.with_node(|_, run| run.node.network_change());
     }
 
-    /// Records the power state (policy, charging, screen) and applies it: in Saver with
-    /// the screen off, inbound `httpfwd` answers 503 and the incoming-traffic catch-up is
-    /// off; the `"always"` / `"charging"` wake lock is taken or let go. The state is kept
-    /// across node starts and applies to each. A new policy is saved to `meshd.toml`
-    /// (`[android] power`), so that it survives a restart.
     pub fn set_power(&self, state: PowerState) {
         let old = self.inner.power.set_state(state);
         self.inner.with_node(Inner::apply_power);
@@ -439,18 +372,14 @@ impl Daemon {
         }
     }
 
-    /// The power state in force.
     pub fn power_state(&self) -> PowerState {
         self.inner.power.state()
     }
 
-    /// The admin API, called in-process (no socket).
     pub fn in_process_admin(&self) -> InProcessAdmin {
         InProcessAdmin::new(Arc::new(Backend(Arc::downgrade(&self.inner))))
     }
 
-    /// What `Status` reports, summarised. While a node starts or stops, its details may be
-    /// missing.
     pub fn status(&self) -> HostStatus {
         let inner = &*self.inner;
         let run = inner.run.try_read().ok();
@@ -481,19 +410,16 @@ impl Daemon {
         }
     }
 
-    /// Inbound `httpfwd` streams being served (counted only with a wake-lock sink).
     #[cfg(feature = "test-hooks")]
     pub fn requests_in_flight(&self) -> u32 {
         self.inner.power.in_flight()
     }
 
-    /// The running node's handle.
     #[cfg(feature = "test-hooks")]
     pub fn node_handle_for_test(&self) -> Option<NodeHandle> {
         lock(&self.inner.handle).clone()
     }
 
-    /// iroh network-change calls completed by the running node (0 without one).
     #[cfg(feature = "test-hooks")]
     pub async fn network_changes_for_test(&self) -> u64 {
         let run = self.inner.run.read().await;
@@ -501,7 +427,6 @@ impl Daemon {
             .map_or(0, |r| r.node.network_changes_for_test())
     }
 
-    /// `httpfwd` requests the running node answered (0 without one).
     #[cfg(feature = "test-hooks")]
     pub async fn httpfwd_served_for_test(&self) -> u64 {
         let run = self.inner.run.read().await;
@@ -509,8 +434,6 @@ impl Daemon {
     }
 }
 
-/// Deletes everything in the data directory but `meshd.toml` and the logs (what
-/// `reset-identity` does; the CLI uses it when no daemon runs).
 pub fn wipe_identity(dir: &Path) -> io::Result<()> {
     requests::wipe(dir)
 }
@@ -522,7 +445,6 @@ fn dir_error(path: &Path, source: io::Error) -> DaemonError {
     }
 }
 
-/// Creates the log and staging directories; empties the staging directory.
 fn prepare_dirs(data: &Path) -> io::Result<()> {
     std::fs::create_dir_all(logs_dir(data))?;
     let tmp = tmp_dir(data);
@@ -535,7 +457,6 @@ fn prepare_dirs(data: &Path) -> io::Result<()> {
     std::fs::create_dir_all(&tmp)
 }
 
-/// Whether a daemon already serves `endpoint`.
 async fn served(endpoint: &Endpoint) -> bool {
     matches!(
         connect_raw(endpoint).await,
@@ -543,7 +464,6 @@ async fn served(endpoint: &Endpoint) -> bool {
     )
 }
 
-/// Who may open the admin endpoint (spec §5.2).
 fn access_for(cfg: &HostConfig) -> Access {
     #[cfg(windows)]
     {
@@ -598,8 +518,6 @@ fn current_user_name() -> Option<String> {
 }
 
 impl Inner {
-    /// Starts the node, its services and the gateway, and installs them. A gateway that
-    /// cannot start is returned as the error while the rest keeps running.
     async fn start_node(
         &self,
         cfg: &HostConfig,
@@ -688,7 +606,6 @@ impl Inner {
         Services::start(node, sc).await
     }
 
-    /// Stops the gateway, the services and the node, if running, by `deadline`.
     async fn stop_node(&self, deadline: Instant) -> Stopped {
         let left = deadline.saturating_duration_since(Instant::now());
         let Ok(mut run) = timeout(left, self.run.write()).await else {
@@ -734,14 +651,11 @@ impl Inner {
         released
     }
 
-    /// The incoming-traffic catch-up for `state`: on with `Periodic::Driven`, except while
-    /// Saver pauses serving.
     fn catch_up_after(&self, state: &PowerState) -> Option<Duration> {
         (self.opts.host.periodic == Periodic::Driven && !saver_paused(state))
             .then_some(CATCH_UP_AFTER)
     }
 
-    /// Applies the current power state to a running node.
     fn apply_power(&self, run: &Running) {
         let state = self.power.state();
         run.slot.set_paused(saver_paused(&state));
@@ -749,10 +663,6 @@ impl Inner {
             .set_catch_up_on_incoming(self.catch_up_after(&state));
     }
 
-    /// Calls `f` with the running node, if any: at once when the node is free, otherwise
-    /// on a task once the start or stop in progress ends.
-    /// `f` runs inside the daemon's runtime, even when called from a foreign thread
-    /// (the node spawns work from it).
     fn with_node(self: &Arc<Self>, f: impl FnOnce(&Inner, &Running) + Send + 'static) {
         if let Ok(run) = self.run.try_read() {
             if let Some(run) = run.as_ref() {
@@ -771,8 +681,6 @@ impl Inner {
         });
     }
 
-    /// Saves the current power policy to `meshd.toml` if it differs, on a task (the
-    /// latest policy wins when calls overlap). Shutdown waits for the last one.
     fn save_policy(self: &Arc<Self>) {
         let me = Arc::downgrade(self);
         let task = self.rt.spawn(async move {
@@ -801,7 +709,6 @@ impl Inner {
     }
 }
 
-/// Waits until `services` has no other holder, then takes it.
 async fn release(mut services: Arc<Services>, until: Instant) -> Option<Services> {
     loop {
         match Arc::try_unwrap(services) {
@@ -815,8 +722,6 @@ async fn release(mut services: Arc<Services>, until: Instant) -> Option<Services
     }
 }
 
-/// What the admin server holds: a weak reference, so that dropping the [`Daemon`] stops
-/// everything.
 struct Backend(Weak<Inner>);
 
 impl Backend {
@@ -852,8 +757,6 @@ impl AdminBackend for Backend {
 mod tests {
     use super::*;
 
-    /// `reset-identity` must not wipe the data directory when the node could not be taken
-    /// (here: a read guard on `run` stands in for a request still using it).
     #[tokio::test]
     async fn reset_refused_while_the_node_is_busy() {
         let dir = tempfile::tempdir().unwrap();

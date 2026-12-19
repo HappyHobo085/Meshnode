@@ -23,10 +23,6 @@ import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
-/**
- * First launch (spec §5.4), plain Android views. Each permission is a status line
- * (granted / missing) with a button; none of them blocks the service from starting.
- */
 class OnboardingActivity : AppCompatActivity() {
   private lateinit var notificationsLine: TextView
   private lateinit var alarmsLine: TextView

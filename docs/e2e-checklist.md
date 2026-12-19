@@ -55,7 +55,7 @@ Then edit `apps/android/keystore.properties` and set `storePassword` and `keyPas
 
 ### 0.3 Build the artifacts
 
-The repo is on FAT32, so keep the cargo target directory off it: `export CARGO_TARGET_DIR=~/.cache/meshnode-target`. `apps/android/build-apk.sh` needs `JAVA_HOME` (JDK 17), `ANDROID_HOME` and `NDK_HOME` (NDK 27.2); see its header.
+The repo is on FAT32, so keep the cargo target directory off it: `export CARGO_TARGET_DIR=~/.cache/meshnode-target`. `apps/android/build-apk.sh` needs `JAVA_HOME` (JDK 17), `ANDROID_HOME` and `NDK_HOME` (NDK 27.2); see `docs/reference/android.md` (`apps/android/build-apk.sh`).
 
 The upgrade check (part A) needs an older build. Build 0.0.1 from the same commit in a scratch worktree, so the main checkout is never edited, then build the release in the main checkout:
 

@@ -1,5 +1,3 @@
-//! Allocates 1 MiB blocks and keeps them until allocation fails (which aborts, a trap).
-//! After each block it records the number of MiB held so far under KV key `mib`.
 use wstd::http::{Body, Error, Request, Response};
 
 wit_bindgen::generate!({

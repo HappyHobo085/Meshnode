@@ -1,5 +1,3 @@
-//! `meshd`: the Meshnode daemon and its command line (spec §6).
-
 mod cli;
 mod commands;
 mod local;
@@ -34,7 +32,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// `meshd run [--service]`: the daemon in the foreground until Ctrl-C or SIGTERM.
 pub async fn run_daemon(data: &Path, service: bool) -> Result<(), CliError> {
     if service {
         return run_service(data).await;
@@ -42,9 +39,6 @@ pub async fn run_daemon(data: &Path, service: bool) -> Result<(), CliError> {
     run_foreground(data).await
 }
 
-/// `run --service` on Windows: started by the service control manager, it reports its
-/// state to it and stops on a service stop instead of Ctrl-C (spec §6.4). systemd and
-/// launchd run plain `run`, so elsewhere it is the same as `run`.
 #[cfg(windows)]
 async fn run_service(data: &Path) -> Result<(), CliError> {
     let runtime = tokio::runtime::Handle::current();
@@ -76,8 +70,6 @@ async fn run_foreground(data: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
-/// A failed start: exit status 4 for incompatible data (systemd's
-/// `RestartPreventExitStatus=4` keeps it from restarting), else 1.
 fn start_error(e: DaemonError) -> CliError {
     if e.is_incompatible() {
         CliError::incompatible(e.to_string())
@@ -86,7 +78,6 @@ fn start_error(e: DaemonError) -> CliError {
     }
 }
 
-/// Ctrl-C, or SIGTERM on Unix.
 async fn shutdown_signal() {
     #[cfg(unix)]
     {

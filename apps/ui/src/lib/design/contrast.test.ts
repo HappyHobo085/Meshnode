@@ -5,7 +5,6 @@ const css = readFileSync(`${process.cwd()}/src/lib/design/tokens.css`, "utf8");
 
 type Rgba = [number, number, number, number];
 
-/** Each `--name: light-dark(a, b)` token as its [light, dark] values. */
 const TOKENS: Record<string, [string, string]> = {};
 for (const m of css.matchAll(/--([\w-]+):\s*light-dark\(([^;]+)\);/g)) {
   const parts = m[2]!.split(/,(?![^(]*\))/).map((s) => s.trim());
@@ -21,7 +20,6 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   return [f(0), f(8), f(4)];
 }
 
-/** Parses #rrggbb, `rgb(r g b / a)` and `hsl(var(--h) s% l% / a)` (with `hue` for --h). */
 function parse(c: string, hue = 0): Rgba {
   if (c.startsWith("#")) {
     return [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)).concat(1) as Rgba;
@@ -33,7 +31,6 @@ function parse(c: string, hue = 0): Rgba {
   throw new Error(`unparsed colour ${c}`);
 }
 
-/** `fg` (possibly translucent) composited over an opaque `bg`. */
 function over(fg: Rgba, bg: Rgba): Rgba {
   const a = fg[3];
   return [0, 1, 2].map((i) => fg[i]! * a + bg[i]! * (1 - a)).concat(1) as Rgba;
@@ -57,28 +54,22 @@ const THEMES = [
   ["dark", 1],
 ] as const;
 
-/** Text tokens used for body, label or status text in the screens. */
 const TEXT = ["ink", "ink-2", "ink-3", "signal", "ok", "warn", "danger"];
-/**
- * Backgrounds they sit on: the page, a card (a muted card keeps --surface; only its edge
- * dims), and the inset fields (gateway URL, ticket box, port pills, segments).
- */
 const PLAIN_BACKGROUNDS = ["bg", "surface", "surface-2"];
-/** Tinted panels: [text, translucent background] composited over --surface. */
 const TINTED: [string, string][] = [
-  ["signal", "signal-soft"], // "This device" pill
-  ["ink", "signal-soft"], // selected role tile title
-  ["ink-2", "signal-soft"], // selected role tile description
-  ["danger", "danger-soft"], // Join error
-  ["ink-2", "danger-soft"], // Join error hint
-  ["ink", "danger-soft"], // failed-deploy message (Services list, Deploy sheet)
-  ["ok", "ok-soft"], // service state "Running here"
-  ["warn", "warn-soft"], // service state "Downloading here"
-  ["ink-2", "surface-2"], // service kind tile, outbound entries
-  ["ink", "warn-soft"], // log search highlight, "Disconnected" strip
-  ["ink-2", "warn-soft"], // "Restart Meshnode to apply" note, disconnected detail
-  ["danger", "surface-2"], // failed probe marks' legend, log error level on a hovered row
-  ["warn", "surface-2"], // log warn level on a hovered row
+  ["signal", "signal-soft"],
+  ["ink", "signal-soft"],
+  ["ink-2", "signal-soft"],
+  ["danger", "danger-soft"],
+  ["ink-2", "danger-soft"],
+  ["ink", "danger-soft"],
+  ["ok", "ok-soft"],
+  ["warn", "warn-soft"],
+  ["ink-2", "surface-2"],
+  ["ink", "warn-soft"],
+  ["ink-2", "warn-soft"],
+  ["danger", "surface-2"],
+  ["warn", "surface-2"],
 ];
 
 describe.each(THEMES)("%s theme", (_name, i) => {

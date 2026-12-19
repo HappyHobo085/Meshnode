@@ -8,7 +8,6 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
-/** Every 15 min: start the service if the node is not running (and the user did not stop it). */
 class WatchdogWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
   override fun doWork(): Result {
     MeshService.startIfAllowed(applicationContext, RestartPolicy.Trigger.WATCHDOG)

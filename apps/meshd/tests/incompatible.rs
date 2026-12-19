@@ -1,6 +1,3 @@
-//! A data directory written by an incompatible Meshnode version: `meshd run` refuses with
-//! its own exit status (so systemd does not restart it) and `meshd status` says why.
-
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -23,7 +20,6 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// `meshd run` as a child, killed if it is still running after `limit`.
 fn run_with_timeout(data: &Path, limit: Duration) -> Output {
     let mut child = meshd(data, &["run"])
         .stdout(Stdio::piped())
@@ -45,7 +41,6 @@ fn run_with_timeout(data: &Path, limit: Duration) -> Output {
     child.wait_with_output().expect("collect output")
 }
 
-/// An initialised node kept off the network, its store then bumped to a newer schema.
 fn incompatible_dir() -> TempDir {
     let dir = TempDir::new().unwrap();
     let port = TcpListener::bind("127.0.0.1:0")

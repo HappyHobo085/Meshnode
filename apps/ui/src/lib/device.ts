@@ -3,15 +3,8 @@ import type { IconName } from "./design/Icon.svelte";
 import { api, type Platform } from "./api";
 import type { JoinRefusalDto } from "./generated/JoinRefusalDto";
 
-/** The name typed on First run, carried over to Join so it isn't asked twice. */
 export const chosenName = writable<string | null>(null);
 
-/**
- * A starting name for this device. The webview can't read the host name, so on desktop it is
- * the kind of computer; on Android it is the phone model when the user agent still carries one
- * (reduced user agents send "K" instead), else "Android phone". Android exposes no other
- * source to the page; a `Build.MODEL` command would need a new Android command (deferred).
- */
 export function defaultDeviceName(
   platform: Platform | null,
   ua: string = globalThis.navigator?.userAgent ?? "",
@@ -32,23 +25,16 @@ export function defaultDeviceName(
   }
 }
 
-/**
- * The name First run and Join offer: the host name on desktop (spec §6.2), the phone model
- * on Android, and the platform's word when neither can be read.
- */
 export async function suggestedName(platform: Platform | null): Promise<string> {
   if (platform !== null && platform !== "android") {
     try {
       const host = (await api.desktop.defaultDeviceName()).trim();
       if (host) return host;
-    } catch {
-      // An older desktop shell without the command: fall through to the platform word.
-    }
+    } catch {}
   }
   return defaultDeviceName(platform);
 }
 
-/** A member's platform (`std::env::consts::OS` from Rust) as an icon and a word. */
 export function platformOf(platform: string): { icon: IconName; label: string } {
   const p = platform.toLowerCase();
   if (p.includes("android") || p.includes("ios")) return { icon: "phone", label: "Phone" };
@@ -58,7 +44,6 @@ export function platformOf(platform: string): { icon: IconName; label: string } 
   return { icon: "desktop", label: platform || "Unknown" };
 }
 
-/** Why an invite was refused, in the user's words. */
 export function refusalText(reason: JoinRefusalDto | null): string | null {
   switch (reason) {
     case "expired":
@@ -78,7 +63,6 @@ export function refusalText(reason: JoinRefusalDto | null): string | null {
   }
 }
 
-/** Copies text to the clipboard; resolves `false` when the clipboard is unavailable. */
 export async function copyText(text: string): Promise<boolean> {
   try {
     await globalThis.navigator.clipboard.writeText(text);

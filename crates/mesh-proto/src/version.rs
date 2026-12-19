@@ -1,32 +1,20 @@
-//! The `meshnode/version` probe's payload: what a node runs, readable by every version.
-//!
-//! The ALPN is deliberately unversioned and frozen; the payload is JSON so later versions can
-//! add fields without breaking older readers (unknown fields are ignored).
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::ProtoError;
 
-/// Frozen: never bumped. Future changes add JSON fields instead.
 pub const ALPN_VERSION: &[u8] = b"meshnode/version";
-/// The largest `PeerVersion` JSON a probe reads.
 pub const VERSION_MAX_BYTES: usize = 4 * 1024;
 
-/// A node's product version, the version of each wire protocol it speaks and its store schema.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerVersion {
-    /// The product version (e.g. "0.1.0").
     pub product: String,
-    /// Protocol name ("sync", "join", "httpfwd") to the `/N` of its ALPN.
     pub protocols: BTreeMap<String, u32>,
-    /// The store's `SCHEMA_VERSION`.
     pub store_schema: u64,
 }
 
 impl PeerVersion {
-    /// Whether two nodes can sync: the same `sync` protocol and the same store schema.
     pub fn compatible_with(&self, other: &PeerVersion) -> bool {
         self.protocols.get("sync") == other.protocols.get("sync")
             && self.store_schema == other.store_schema
@@ -36,7 +24,6 @@ impl PeerVersion {
         serde_json::to_vec(self).unwrap_or_default()
     }
 
-    /// Decodes a probe reply, refusing one over [`VERSION_MAX_BYTES`].
     pub fn from_json(b: &[u8]) -> Result<PeerVersion, ProtoError> {
         if b.len() > VERSION_MAX_BYTES {
             return Err(ProtoError::Limit("version reply"));
@@ -45,7 +32,6 @@ impl PeerVersion {
     }
 }
 
-/// The `/N` at the end of a versioned ALPN (`meshnode/sync/1` → 1); 0 if it has none.
 pub fn alpn_version(alpn: &[u8]) -> u32 {
     alpn.rsplit(|&b| b == b'/')
         .next()

@@ -25,7 +25,6 @@ serde_json.workspace = true
 hex.workspace = true
 
 [features]
-# Test-only helpers: forward and serve counters.
 test-hooks = ["mesh-forward/test-hooks"]
 
 [dev-dependencies]

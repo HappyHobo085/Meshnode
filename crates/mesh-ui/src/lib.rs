@@ -1,6 +1,3 @@
-//! Shared core of the Meshnode management UI: UI-shaped DTOs (exported to TypeScript), the
-//! error type with its hints, the transport to a daemon and the request/response commands.
-
 pub mod commands;
 pub mod dto;
 pub mod error;

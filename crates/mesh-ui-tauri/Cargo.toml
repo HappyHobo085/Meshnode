@@ -7,10 +7,6 @@ rust-version = "1.90"
 license = "AGPL-3.0-only"
 publish = false
 
-# Not a member of the root workspace (its `exclude` lists this crate): the root build stays
-# free of Tauri and webview packages. The app workspaces depend on it by path; its own
-# checks run with `--manifest-path crates/mesh-ui-tauri/Cargo.toml`.
-
 [dependencies]
 mesh-ui = { path = "../mesh-ui" }
 serde = { version = "1", features = ["derive"] }

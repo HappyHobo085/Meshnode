@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Usage: scripts/gen-client-bindings.sh [--check]
-#            (CI: the committed bindings must be current).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

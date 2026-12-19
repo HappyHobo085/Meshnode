@@ -1,6 +1,3 @@
-//! Returns the request body; `?size=N` returns N bytes of `a` instead.
-//! Prints one line to stdout and one to stderr per request. `?lines=N` also prints N more
-//! stdout lines; `?partial` ends by writing the marker PARTIAL-MARK-7f3a to stdout without a newline.
 use wstd::http::{Body, Error, Request, Response};
 
 #[wstd::http_server]

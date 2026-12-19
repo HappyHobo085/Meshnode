@@ -1,5 +1,3 @@
-//! The native static-site handler (spec §6), end to end through `Services::handle`.
-
 mod common;
 
 use std::time::Duration;

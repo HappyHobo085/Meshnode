@@ -1,5 +1,3 @@
-//! The `meshnode/version` probe and the "incompatible version" member status (8b spec §5.4).
-
 mod common;
 
 use std::collections::BTreeMap;
@@ -26,7 +24,6 @@ fn cfg(dir: &Path, name: &str, product: &str) -> NodeConfig {
     c
 }
 
-/// A config that advertises (and speaks) `sync/2`, like a newer, incompatible build.
 fn sync2_cfg(dir: &Path, name: &str, product: &str) -> NodeConfig {
     let mut c = cfg(dir, name, product);
     c.sync_alpn_override = Some(b"meshnode/sync/2".to_vec());
@@ -48,7 +45,6 @@ async fn own_addr(n: &Node) -> NodeAddrBytes {
     )
 }
 
-/// Founder `a` and member `b` (added by `a` as a host), each given the other's address.
 async fn pair(da: &Path, db: &Path, ca: NodeConfig, cb: NodeConfig) -> (Node, Node) {
     let a = Node::create_mesh(ca).await.unwrap();
     let b_id = id_of_dir(db);
@@ -159,8 +155,6 @@ async fn version_probe_refuses_non_member() {
     timeout(T, a.shutdown()).await.unwrap();
 }
 
-/// B, once on an incompatible build, restarts on a compatible one: A's flag clears, and A
-/// never shows B online and incompatible at once (a running sync session clears it).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn upgraded_peer_is_compatible_again() {
     let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

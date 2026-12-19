@@ -1,7 +1,3 @@
-//! Meshnode for desktop: the management app for a `meshd` daemon. The page talks to the
-//! daemon through the shared commands of `mesh-ui-tauri` (over a [`RelocatingTransport`]);
-//! the commands here find, start or install that daemon, open dialogs and the browser.
-
 pub mod hostname;
 pub mod launch;
 pub mod locator;
@@ -32,17 +28,13 @@ const PLATFORM: Platform = Platform::DesktopMacos;
 #[cfg(not(any(windows, target_os = "macos")))]
 const PLATFORM: Platform = Platform::DesktopLinux;
 
-/// How long a started daemon has to answer.
 const RUN_USER_WAIT: Duration = Duration::from_secs(10);
-/// How long an installed service has to answer.
 const INSTALL_WAIT: Duration = Duration::from_secs(30);
 const POLL_EVERY: Duration = Duration::from_millis(250);
 
-/// What the app remembers between runs (`settings.json` in its config directory).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
-    /// The `meshd` chosen with Locate meshd…
     meshd_path: Option<PathBuf>,
 }
 
@@ -62,7 +54,6 @@ impl Settings {
     }
 }
 
-/// The desktop app's state, besides the `Ui`.
 pub struct Desktop {
     transport: Arc<RelocatingTransport>,
     settings: Mutex<Settings>,
@@ -90,8 +81,6 @@ impl Desktop {
         })
     }
 
-    /// Remembers `path` as the `meshd` to run, if [`launch::accept_meshd`] accepts it; the
-    /// canonical path is what is saved and returned.
     fn remember_meshd(&self, path: &Path) -> Result<PathBuf, UiError> {
         let meshd = launch::accept_meshd(path)?;
         let settings = {
@@ -103,8 +92,6 @@ impl Desktop {
         Ok(meshd)
     }
 
-    /// Reads the installed service's data directory (through `meshd`, read-only) and
-    /// makes it the system candidate.
     async fn refresh_candidates(&self) {
         let dir = match self.meshd() {
             Ok(meshd) => tokio::task::spawn_blocking(move || service_data_dir(&meshd))
@@ -116,7 +103,6 @@ impl Desktop {
         self.transport.set_candidates(default_candidates(dir));
     }
 
-    /// Locates until `kind` answers, for at most `wait`.
     async fn wait_for(
         &self,
         kind: ConnectionKindDto,
@@ -144,8 +130,6 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether `open_url` may open `url`: only `http://<name>.localhost:<port>` (the gateway's
-/// service addresses) and `http://127.0.0.1:<port>`, with an optional path.
 pub fn open_url_allowed(url: &str) -> bool {
     let Some(rest) = url
         .get(..7)
@@ -181,22 +165,17 @@ pub fn open_url_allowed(url: &str) -> bool {
         })
 }
 
-/// The daemon in use: locates again (the page polls this while no daemon answers).
 #[tauri::command]
 async fn connection(desktop: State<'_, Desktop>) -> Result<ConnectionDto, UiError> {
     desktop.transport.relocate().await;
     Ok(desktop.transport.connection())
 }
 
-/// The `meshd` the app would run, if one is found.
 #[tauri::command]
 fn locate_meshd(desktop: State<'_, Desktop>) -> Option<String> {
     desktop.meshd().ok().map(|p| p.display().to_string())
 }
 
-/// Locate meshd…: the user chooses `meshd` in the system dialog, opened here (the page
-/// never names the path). Only a file named `meshd` (`meshd.exe` on Windows) is accepted; its
-/// canonical path is remembered and returned.
 #[tauri::command]
 async fn locate_meshd_dialog(
     app: AppHandle,
@@ -216,8 +195,6 @@ async fn locate_meshd_dialog(
     Ok(meshd.display().to_string())
 }
 
-/// Run without installing: starts `meshd run` as the user, detached (it outlives the app),
-/// and waits up to 10 s for it to answer.
 #[tauri::command]
 async fn daemon_run_user(desktop: State<'_, Desktop>) -> Result<ConnectionDto, UiError> {
     if desktop.transport.relocate().await.is_some() {
@@ -237,8 +214,6 @@ async fn daemon_run_user(desktop: State<'_, Desktop>) -> Result<ConnectionDto, U
         .await
 }
 
-/// Install as a system service: `meshd service install` with administrator rights (UAC,
-/// pkexec or osascript), then waits up to 30 s for the service to answer.
 #[tauri::command]
 async fn daemon_install(desktop: State<'_, Desktop>) -> Result<ConnectionDto, UiError> {
     let meshd = desktop.meshd()?;
@@ -262,7 +237,6 @@ fn picked(path: Option<tauri_plugin_dialog::FilePath>) -> Result<PathBuf, UiErro
         .map_err(|e| UiError::internal(e.to_string()))
 }
 
-/// A folder chosen in the system dialog.
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Result<String, UiError> {
     let (tx, rx) = oneshot::channel();
@@ -272,7 +246,6 @@ async fn pick_folder(app: AppHandle) -> Result<String, UiError> {
     picked(rx.await.ok().flatten()).map(|p| p.display().to_string())
 }
 
-/// A file chosen in the system dialog, filtered to the extension `ext` (e.g. `wasm`).
 #[tauri::command]
 async fn pick_file(app: AppHandle, ext: String) -> Result<String, UiError> {
     let ext = ext.trim_start_matches('.').to_owned();
@@ -287,7 +260,6 @@ async fn pick_file(app: AppHandle, ext: String) -> Result<String, UiError> {
     picked(rx.await.ok().flatten()).map(|p| p.display().to_string())
 }
 
-/// Opens a gateway address in the default browser (see [`open_url_allowed`]).
 #[tauri::command]
 fn open_url(app: AppHandle, url: String) -> Result<(), UiError> {
     if !open_url_allowed(&url) {
@@ -300,7 +272,6 @@ fn open_url(app: AppHandle, url: String) -> Result<(), UiError> {
         .map_err(|e| UiError::new(UiErrorCode::Io, e.to_string()))
 }
 
-/// This machine's host name, offered as the device name on First run.
 #[tauri::command]
 fn default_device_name() -> String {
     hostname::default_device_name()

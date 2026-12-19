@@ -1,7 +1,3 @@
-//! The UniFFI surface against an in-process host (no JVM): the same calls the Kotlin
-//! bindings make, through the FFI types. The client side uses the exported API only (its
-//! loopback-only test constructors aside).
-
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -22,12 +18,9 @@ use mesh_services::{DeployOpts, DeployerTimings, LocalStatus, Services, Services
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep, timeout};
 
-/// Limit for any single wait.
 const T: Duration = Duration::from_secs(30);
 const SITE: &str = "site";
 const PAGE: &str = "<h1>site</h1>";
-
-// ------------------------------------------------------------------------ harness
 
 async fn wait_until<F: FnMut() -> bool>(what: &str, mut cond: F) {
     let deadline = Instant::now() + T;
@@ -39,7 +32,6 @@ async fn wait_until<F: FnMut() -> bool>(what: &str, mut cond: F) {
     }
 }
 
-/// Reads each request and never answers.
 #[derive(Debug)]
 struct Hang;
 
@@ -56,7 +48,6 @@ impl ProtocolHandler for Hang {
     }
 }
 
-/// A founder host running `Services` and serving `httpfwd` (with its services, or `Hang`).
 struct Host {
     node: Node,
     svcs: Arc<Services>,
@@ -66,7 +57,6 @@ struct Host {
 }
 
 impl Host {
-    /// Starts the host with the one-page static site [`SITE`] deployed and ready.
     async fn start(hang: bool) -> Host {
         let dir = tempfile::tempdir().unwrap();
         let (handler, slot) = HttpFwdHandler::new();
@@ -152,7 +142,6 @@ async fn join(dir: &Path, ticket: String) -> Arc<MeshClient> {
         .expect("client join")
 }
 
-/// Waits until the client lists [`SITE`] on an online host.
 async fn wait_site(c: &MeshClient) {
     wait_until("client sees the site on an online host", || {
         let online: Vec<String> = c
@@ -182,8 +171,6 @@ fn get(path: &str) -> MeshRequest {
     }
 }
 
-/// Records each event, with whether the client listed the service `two` then (read in
-/// the callback, so the event is known to follow the refresh that listed it).
 struct Watch {
     seen: Arc<Mutex<Vec<(MeshEvent, bool)>>>,
     client: Weak<MeshClient>,
@@ -200,9 +187,7 @@ impl MeshClientListener for Watch {
     }
 }
 
-/// Fails (panics) on its first event, then collects.
 struct FailFirst {
-    /// Calls so far.
     calls: Arc<AtomicUsize>,
     seen: Arc<Mutex<Vec<MeshEvent>>>,
 }
@@ -216,7 +201,6 @@ impl MeshClientListener for FailFirst {
     }
 }
 
-/// Collects the events it is given.
 #[derive(Default)]
 struct Collect(Arc<Mutex<Vec<MeshEvent>>>);
 
@@ -225,8 +209,6 @@ impl MeshClientListener for Collect {
         self.0.lock().unwrap().push(event);
     }
 }
-
-// -------------------------------------------------------------------------- tests
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ffi_join_invalid_ticket_maps_error() {

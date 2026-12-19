@@ -1,4 +1,3 @@
-//! Shared harness for the in-process node tests (spec §11.1).
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
@@ -13,13 +12,10 @@ use mesh_hlc::ManualClock;
 use tokio::sync::broadcast;
 use tokio::time::{Instant, sleep, timeout};
 
-/// Default timeout for a single await in the tests.
 pub const T: Duration = Duration::from_secs(30);
-/// How often polling helpers re-check their condition.
 const POLL: Duration = Duration::from_millis(25);
 const PAGE: u32 = 256;
 
-/// A loopback-only config: relay disabled, discovery off, fast timings and its own clock.
 pub fn test_cfg(dir: &Path, name: &str) -> (NodeConfig, ManualClock) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -35,7 +31,6 @@ pub fn test_cfg(dir: &Path, name: &str) -> (NodeConfig, ManualClock) {
     (cfg, clock)
 }
 
-/// Every register (per namespace) and every `_mesh` set of one node.
 #[derive(Debug, PartialEq, Eq)]
 struct Dump {
     regs: Vec<(String, String, Vec<u8>)>,
@@ -79,8 +74,6 @@ async fn dump(node: &Node, namespaces: &BTreeSet<String>) -> Dump {
     Dump { regs, sets }
 }
 
-/// Waits until every node returns the same registers (over every namespace any of them has)
-/// and the same `_mesh` sets. Panics after `limit`.
 pub async fn converged(nodes: &[&Node], limit: Duration) {
     let deadline = Instant::now() + limit;
     loop {
@@ -103,7 +96,6 @@ pub async fn converged(nodes: &[&Node], limit: Duration) {
     }
 }
 
-/// Waits for the first event matching `pred`. Panics after `limit`.
 pub async fn wait_event(
     rx: &mut broadcast::Receiver<NodeEvent>,
     mut pred: impl FnMut(&NodeEvent) -> bool,
@@ -123,7 +115,6 @@ pub async fn wait_event(
         .expect("timed out waiting for event")
 }
 
-/// Polls `cond` until it holds. Panics after `limit`.
 pub async fn wait_until<F, Fut>(what: &str, limit: Duration, mut cond: F)
 where
     F: FnMut() -> Fut,

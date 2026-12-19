@@ -1,28 +1,3 @@
-//! The stale-node re-bootstrap (spec §7; handoff Must 1 and 2, R10, R18, R19, R20).
-//!
-//! A store whose last full sync is older than 80 days may hold keys whose tombstones the
-//! other replicas already garbage-collected, so it must neither serve nor keep its data.
-//! It exports its unsynced own ops (to `rebootstrap.bin`, before anything is deleted),
-//! empties itself, pulls everything back from its peers, then re-applies the export.
-//!
-//! Detection: when the node opens with `rebootstrap.bin` (an interrupted run resumes), and
-//! when a session ends with `SessionEnd::Stale`, which it does only when this store is
-//! stale and a **Fresh Full** peer announced itself (sub-spec 8a ruling C1c). A stale
-//! store is never reset otherwise, and staleness never blocks syncing: a stale node syncs
-//! with stale, Empty and Partial peers as usual. A round with a Fresh peer (host or
-//! client) refreshes the last full sync; one with a Stale or Empty peer refreshes nothing,
-//! and a never-synced (Empty) store inherits a Stale peer's staleness. So a mesh where
-//! every node is stale stays stale but fully working (no owner action is needed): all its
-//! nodes keep syncing, and they re-bootstrap once a Fresh Full peer appears. Serving is
-//! paused (`serve_paused`) from the reset decision until step 7; sessions still receive
-//! and apply. The run completes only after a completed pull from a Full peer since the
-//! reset (ruling I2), besides getting its own ops and `members` record back.
-//!
-//! Role upgrade (sub-spec 8a §3): a client whose effective role becomes host (re-invited
-//! as host) re-bootstraps through the same steps as Full, once a session met a Fresh Full
-//! peer (ruling R8, like C1): its Partial store is reset and caught up in full, and only
-//! then does its scope flip to Full and `role.json` say `host` (see [`run_rebootstrap`]).
-
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -42,15 +17,8 @@ use crate::local::{
 use crate::membership::{MEMBERS, MESH_NS, member_bytes};
 use crate::node::{Inner, NodeStatus, publish_addr};
 
-/// How often step 4 re-checks `vv[self]` besides each `RoundComplete` (events are lossy).
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 
-/// Runs the re-bootstrap at start (if `due`: an interrupted run) and whenever a session
-/// reports a stale store, or a due role upgrade, next to a fresh Full peer. When a
-/// membership change makes a role upgrade due, it only starts rounds with every peer, so
-/// that a Fresh Full peer's `Hello` (the reset trigger) comes soon. A failed run is
-/// retried after `backoff_max` (also one that failed after an upgrade flipped the scope:
-/// the retry resumes from `rebootstrap.bin`).
 pub(crate) async fn driver(
     inner: Arc<Inner>,
     stale: Arc<Mutex<mpsc::Receiver<NodeId>>>,
@@ -97,9 +65,6 @@ pub(crate) async fn driver(
     }
 }
 
-/// Whether this node must re-bootstrap as Full (sub-spec 8a §3 role upgrade): it is an
-/// effective host in `_mesh` (re-invited as host; host outranks client) but its store is
-/// still Partial, so it holds only `_mesh` and its vector moved past everything else.
 fn upgrade_due(inner: &Inner) -> bool {
     let host = {
         let snap = inner.membership.borrow();
@@ -108,20 +73,6 @@ fn upgrade_due(inner: &Inner) -> bool {
     host && inner.store.raw().scope() != Scope::Full
 }
 
-/// Spec §7 steps 1–7. Does nothing (and lets sessions serve again) if no re-bootstrap is
-/// pending, no role upgrade is due ([`upgrade_due`]) and the store is not stale, or is
-/// stale but `fresh_peer` is false (no Full, non-stale peer was just met to restore from;
-/// ruling C1). Returns early, leaving `rebootstrap.bin` for the next start, when the node
-/// is shut down meanwhile.
-///
-/// A role upgrade, like a stale reset, starts only right after a session met a Fresh Full
-/// peer (`fresh_peer`, ruling R8): with no source to rebuild from, the node stays a
-/// working Partial client (it syncs, and writes `_mesh`) instead of an empty, paused
-/// store. Its rebuild announces `Full` from the reset on
-/// ([`crate::sync::FullPulls::set_rebuild_full`]), takes data only from Fresh Full peers
-/// (and `_mesh` from clients) like any rebuild, and only once done flips the store's scope
-/// to Full and rewrites `role.json` as `host`. A Partial node's re-bootstrap for any other
-/// reason stays Partial (a scoped catch-up).
 pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(), NodeError> {
     let _one_at_a_time = inner.rebootstrap.lock().await;
     let dir = inner.cfg.data_dir.clone();
@@ -306,12 +257,6 @@ pub(crate) async fn run_rebootstrap(inner: &Inner, fresh_peer: bool) -> Result<(
     Ok(())
 }
 
-/// Step 5: the export's ops and `Covered` markers in export order (a marker may follow
-/// ops), then a marker up to the last own seq used (a trailing expired or compacted op
-/// leaves a hole the export has no marker for, and local writes need
-/// `vv[self] == next_seq - 1`). A self marker drops every pending own op below it, so one is
-/// applied only once `vv[self]` covers every exported op before it; otherwise this stops
-/// and returns false (re-applying again later is harmless).
 async fn reapply(
     inner: &Inner,
     items: Arc<Vec<SyncItem>>,
@@ -352,35 +297,24 @@ async fn reapply(
         .await
 }
 
-/// Stops serving, refuses local writes until the re-bootstrap is done, and waits for the
-/// local writes already admitted to finish.
 async fn pause(inner: &Inner) {
     inner.serve_paused.store(true, Ordering::SeqCst);
     inner.store.refuse_writes_rebootstrapping(true);
     inner.store.drain_writes().await;
 }
 
-/// How step 4 ended.
 enum Wait {
     Reached,
-    /// The node is shutting down.
     Stopped,
-    /// This node's removal arrived.
     Removed,
 }
 
-/// Lets sessions serve again and wakes every one of them.
 fn resume_serving(inner: &Inner) {
     if inner.serve_paused.swap(false, Ordering::SeqCst) {
         inner.peers.wake_all();
     }
 }
 
-/// Waits until `vv[self] >= s`, this node's `members` record is back and a Full peer has
-/// answered a `Hello` sent in `epoch` with everything it holds (ruling I2: own ops back
-/// from a client alone leave every other namespace missing), checking after each
-/// completed round, each status change and every [`CHECK_EVERY`]; gives up if the node
-/// stops or is removed meanwhile.
 async fn wait_for_self_seq(inner: &Inner, s: u64, epoch: u64) -> Result<Wait, NodeError> {
     let (me, founder) = (inner.me, inner.genesis.founder);
     let mut events = inner.events.subscribe();
@@ -436,7 +370,6 @@ async fn wait_for_self_seq(inner: &Inner, s: u64, epoch: u64) -> Result<Wait, No
     }
 }
 
-/// Runs blocking file work off the async runtime.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, NodeError> + Send + 'static,
 ) -> Result<T, NodeError> {

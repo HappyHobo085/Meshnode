@@ -6,12 +6,9 @@
   import { listNames, MAX_TAG, selectedBy } from "../lib/service";
 
   interface Props {
-    /** The placement shown; the editor is controlled, changes come back through `onchange`. */
     value: PlacementDto;
     onchange: (p: PlacementDto) => void;
-    /** Effective hosts: the devices a placement can select. */
     hosts: MemberDto[];
-    /** The service's name, for the preview sentence. */
     service?: string;
   }
   let { value, onchange, hosts, service = "" }: Props = $props();
@@ -32,7 +29,6 @@
   let newTag = $state("");
   let tagError = $state<string | null>(null);
 
-  /** Every tag a host carries, plus any already chosen or typed here. */
   const allTags = $derived(
     [...new Set([...hosts.flatMap((h) => h.tags), ...tags, ...extraTags])].sort((a, b) =>
       a.localeCompare(b),

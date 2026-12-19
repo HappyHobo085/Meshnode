@@ -6,7 +6,6 @@
   import { RESET_WORD, resetConfirmText } from "./ResetIdentity.svelte";
 
   interface Props {
-    /** The daemon declares only a running node (and refuses while it re-bootstraps). */
     disabled?: boolean;
   }
   let { disabled = false }: Props = $props();

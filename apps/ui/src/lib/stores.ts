@@ -2,11 +2,8 @@ import { writable } from "svelte/store";
 import { api } from "./api";
 import type { MemberDto, ServiceDto, StatusDto, UiError } from "./api";
 
-/** The daemon's status, `null` until the first answer. */
 export const status = writable<StatusDto | null>(null);
-/** Mesh members (empty until the node runs). */
 export const members = writable<MemberDto[]>([]);
-/** Deployed services (empty until the node runs). */
 export const services = writable<ServiceDto[]>([]);
 
 export type BannerKind = "unreachable" | "stopped" | "starting";
@@ -14,7 +11,6 @@ export interface BannerState {
   kind: BannerKind;
   error?: UiError;
 }
-/** The top banner: the daemon can't be reached, the node is stopped, or it is starting. */
 export const banner = writable<BannerState | null>(null);
 
 const BANNER_FOR: Partial<Record<UiError["code"], BannerKind>> = {
@@ -23,7 +19,6 @@ const BANNER_FOR: Partial<Record<UiError["code"], BannerKind>> = {
   daemonStarting: "starting",
 };
 
-/** Applies a poll failure: the daemon-level codes raise the banner, others are left to screens. */
 function fail(e: unknown): void {
   const error = e as UiError;
   const kind = error && typeof error === "object" ? BANNER_FOR[error.code] : undefined;
@@ -51,7 +46,6 @@ async function pollOnce(): Promise<void> {
 let inFlight: Promise<void> | null = null;
 let again: Promise<void> | null = null;
 
-/** One poll, unless one is already running (then that one's promise). */
 function poll(): Promise<void> {
   if (!inFlight) {
     inFlight = pollOnce().finally(() => {
@@ -61,10 +55,6 @@ function poll(): Promise<void> {
   return inFlight;
 }
 
-/**
- * Refresh now, e.g. right after a mutating command. If a poll is already running it may
- * have read the state from before the mutation, so a fresh one follows it.
- */
 export function refreshNow(): Promise<void> {
   if (!inFlight) return poll();
   again ??= inFlight.then(() => {
@@ -76,11 +66,6 @@ export function refreshNow(): Promise<void> {
 
 type VisibilityDoc = Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
 
-/**
- * Polls status, members and services every `intervalMs` while the page is visible (this
- * also pauses the Android app in the background). A tick while a poll is pending is
- * skipped, so requests never overlap. Returns `stop()`.
- */
 export function startPoller({
   intervalMs = 2000,
   doc = document,
@@ -104,7 +89,6 @@ export interface ToastItem {
   id: number;
   message: string;
 }
-/** Success toasts (errors are shown inline, near the control that failed). */
 export const toasts = writable<ToastItem[]>([]);
 let toastSeq = 0;
 

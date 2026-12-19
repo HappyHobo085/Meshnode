@@ -11,14 +11,11 @@
   import ServiceDetail from "./ServiceDetail.svelte";
 
   interface Props {
-    /** The service whose detail sheet is open (`#/services/:name`). */
     detail?: string | null;
-    /** The Deploy sheet is open (`#/deploy`). */
     deploying?: boolean;
   }
   let { detail = null, deploying = false }: Props = $props();
 
-  /** Hosts drawn as tiles before the rest fold into "+n". */
   const SHOWN = 4;
 
   let sheetName = $state("");

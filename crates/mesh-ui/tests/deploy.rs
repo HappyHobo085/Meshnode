@@ -192,9 +192,6 @@ async fn deploy_static_over_pipe() {
     deploy_and_check(ui).await;
 }
 
-/// Wraps a transport so the daemon's service list lags behind a deploy, as it does while the
-/// deployer's scan hasn't run yet: for the first `lag` listings every service shows its
-/// previous version (a brand-new one is missing).
 struct Lagging {
     inner: Arc<dyn AdminTransport>,
     lag: Mutex<usize>,

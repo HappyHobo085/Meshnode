@@ -1,6 +1,3 @@
-//! Stale-node re-bootstrap (spec §7, §11.2): crash-safe export, reset, catch-up, re-apply,
-//! and own edits too old to re-apply.
-
 mod common;
 
 use std::path::Path;
@@ -57,8 +54,6 @@ async fn last_full_sync(n: &Node) -> Option<u64> {
     n.store().call(|s| s.last_full_sync_ms()).await.unwrap()
 }
 
-/// Waits until a peer confirmed holding every own op of `n` (its `synced_self_seq` is its
-/// own `vv`), so nothing written so far counts as unsynced.
 async fn all_own_ops_synced(n: &Node) {
     let me = n.node_id();
     wait_until("own ops confirmed by a peer", T, || async {
@@ -68,7 +63,6 @@ async fn all_own_ops_synced(n: &Node) {
     .await;
 }
 
-/// Waits until `n` completed a full sync at or after wall time `ms`.
 async fn full_sync_since(n: &Node, ms: u64) {
     wait_until("a full sync at the new time", T, || async {
         last_full_sync(n).await.is_some_and(|t| t >= ms)
@@ -76,7 +70,6 @@ async fn full_sync_since(n: &Node, ms: u64) {
     .await;
 }
 
-/// The events of one re-bootstrap on `rx`, up to and including `RebootstrapDone`.
 async fn rebootstrap_events(rx: &mut broadcast::Receiver<NodeEvent>) -> Vec<NodeEvent> {
     let mut seen = Vec::new();
     let collect = async {
@@ -105,8 +98,6 @@ async fn rebootstrap_events(rx: &mut broadcast::Receiver<NodeEvent>) -> Vec<Node
     seen
 }
 
-/// Founder `b` and members `a` and `c` (added by `b`), all connected and converged, with
-/// every own op of `a` confirmed by a peer.
 struct Trio {
     a: Node,
     b: Node,
@@ -174,9 +165,6 @@ impl Now for ManualClock {
     }
 }
 
-/// Spec §11.2 `stale_rebootstrap` steps 1–4: A is cut off and writes `n/k` (soon too old to
-/// re-apply); B deletes `n/k` and the tombstone is GC'd on B and C at day 92; A writes the
-/// recent `n/recent`. Returns A's `synced_self_seq`. Nothing is healed yet.
 async fn stale_scenario(t: &Trio) -> u64 {
     let (a, b, c) = (&t.a, &t.b, &t.c);
     let (ia, ib, ic) = (a.node_id(), b.node_id(), c.node_id());
@@ -234,7 +222,6 @@ async fn heal_all(t: &Trio) {
     t.c.heal();
 }
 
-/// Spec §11.2 step 5, after the re-bootstrap: no resurrection, the recent edit everywhere.
 async fn assert_outcome(a: &Node, b: &Node, c: &Node) {
     converged(&[a, b, c], T).await;
     for n in [a, b, c] {
@@ -345,13 +332,10 @@ async fn rebootstrap_resumes_after_crash() {
     }
 }
 
-/// A stale and re-bootstrapping, connected only to C, which lacks A's synced ops (only B
-/// holds them, and B is cut off from both). C knows A as a member.
 struct StuckOnC {
     a: Node,
     b: Node,
     c: Node,
-    /// A's `synced_self_seq`.
     s: u64,
     events: broadcast::Receiver<NodeEvent>,
     _dirs: [TempDir; 3],

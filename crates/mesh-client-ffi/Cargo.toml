@@ -5,9 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-# The Kotlin face of `mesh-client` (sub-spec 8a §5): UniFFI exports, built as
-# `libmesh_client_ffi.so` (Android, `scripts/build-client-aar.sh`) or the host library
-# (`scripts/gen-client-bindings.sh`, the JVM test in `jvm-test/`).
 [lib]
 crate-type = ["cdylib", "lib"]
 
@@ -32,12 +29,9 @@ jni = "0.21"
 ndk-context = "0.1"
 
 [features]
-# The `uniffi-bindgen` binary (Kotlin bindings from the built library).
 bindgen = ["uniffi/cli"]
-# Test-only (Rust, not exported): loopback-only constructors with fast timings.
 test-hooks = ["mesh-client/test-hooks"]
 
-# In-process hosts for the tests, as in mesh-client's own tests.
 [dev-dependencies]
 mesh-client-ffi = { path = ".", features = ["test-hooks"] }
 mesh-core = { path = "../mesh-core", features = ["test-hooks"] }

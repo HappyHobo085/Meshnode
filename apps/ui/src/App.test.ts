@@ -33,9 +33,7 @@ beforeEach(() => {
   dispatchEvent(new HashChangeEvent("hashchange"));
   try {
     localStorage.clear();
-  } catch {
-    // ignore
-  }
+  } catch {}
   resetOtherNodeNoticeForTests();
   status.set(null);
   banner.set(null);

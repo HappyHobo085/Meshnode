@@ -7,9 +7,7 @@
 
   interface Props {
     title: string;
-    /** The honest limit of the action, e.g. "A removed device can never rejoin…". */
     consequence: string;
-    /** The device or service name the user must type, exactly. */
     typeToConfirm: string;
     actionLabel: string;
     onConfirm: () => void | Promise<void>;

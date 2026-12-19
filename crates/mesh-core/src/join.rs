@@ -1,5 +1,3 @@
-//! Invites and the `join/1` protocol (spec §5): the inviter's handler and the joiner's flow.
-
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -37,11 +35,8 @@ use crate::transport::{
     ALPN_JOIN, PROTOCOL, addr_from_bytes, addr_to_bytes, build_endpoint, node_id_of,
 };
 
-/// How long the joiner waits to reach the inviter.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long either side waits for the other's message once connected.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
-/// The most peers a reply may list (`mesh-proto` refuses more on decode).
 const MAX_REPLY_PEERS: usize = 64;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -56,7 +51,6 @@ fn iroh_err(e: impl fmt::Display) -> NodeError {
     NodeError::Iroh(e.to_string())
 }
 
-/// The inviter's side: the state shared by `Node::invite` and the `join/1` handler.
 pub(crate) struct JoinInner {
     genesis: MeshGenesis,
     me: NodeId,
@@ -65,7 +59,6 @@ pub(crate) struct JoinInner {
     wall: Arc<dyn WallClock>,
     status: Arc<watch::Sender<NodeStatus>>,
     endpoint: Endpoint,
-    /// Join requests are handled one at a time.
     serial: tokio::sync::Mutex<()>,
     drop_reply: AtomicBool,
 }
@@ -93,7 +86,6 @@ impl JoinInner {
         }
     }
 
-    /// Test hook: the next accepted join is applied but its reply is never sent.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn drop_next_reply(&self) {
         self.drop_reply.store(true, Ordering::SeqCst);
@@ -110,7 +102,6 @@ impl JoinInner {
         *self.status.borrow() == NodeStatus::Running
     }
 
-    /// Spec §5.2: issues a ticket and records its hash in `invites.json`.
     pub async fn invite(&self, role: Role, ttl: Duration) -> Result<InviteTicket, NodeError> {
         if !self.running() || !self.snapshot().await?.is_effective(&self.me) {
             return Err(NodeError::NotEffective);
@@ -144,7 +135,6 @@ impl JoinInner {
             .map_err(join_err)
     }
 
-    /// Spec §5.3 steps 3 and 4: the checks in order, then the writes.
     async fn decide(&self, joiner: NodeId, req: &JoinRequest) -> Result<JoinResponse, NodeError> {
         let refuse = |r| Ok(JoinResponse::Refused(r));
         let _serial = self.serial.lock().await;
@@ -200,8 +190,6 @@ impl JoinInner {
         })
     }
 
-    /// Every effective member except the joiner, with its published address (this node's
-    /// own current address for itself).
     fn peers_for(
         &self,
         snap: &MembershipSnapshot,
@@ -258,7 +246,6 @@ impl JoinInner {
     }
 }
 
-/// The ungated `join/1` handler (a joiner is not a member yet).
 #[derive(Clone)]
 pub(crate) struct JoinHandler(pub Arc<JoinInner>);
 
@@ -278,7 +265,6 @@ impl ProtocolHandler for JoinHandler {
     }
 }
 
-/// Sends the request and reads the reply. Nothing has been written locally at this point.
 async fn exchange(
     endpoint: &Endpoint,
     inviter: EndpointAddr,
@@ -307,8 +293,6 @@ async fn exchange(
     r
 }
 
-/// Spec §5.3 steps 1, 2 and 5: nothing but `node.key` is written until the reply's genesis
-/// is verified, so a failed join leaves the directory reusable with the same ticket.
 pub(crate) async fn join(cfg: NodeConfig, ticket: InviteTicket) -> Result<Node, NodeError> {
     if read_genesis(&cfg.data_dir)?.is_some() {
         return Err(NodeError::AlreadyInMesh);
@@ -359,9 +343,6 @@ pub(crate) async fn join(cfg: NodeConfig, ticket: InviteTicket) -> Result<Node, 
     Ok(node)
 }
 
-/// After the first completed round (spec §5.3 step 6) writes `info/<me>` and `addr/<me>`.
-/// The member record arriving also counts, in case the round finished before this task
-/// subscribed.
 pub(crate) async fn publish_own(
     mut events: broadcast::Receiver<NodeEvent>,
     mut members: watch::Receiver<Arc<MembershipSnapshot>>,

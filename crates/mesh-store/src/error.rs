@@ -1,32 +1,20 @@
-//! Store error type and conversions from redb errors.
-
 use mesh_proto::ProtoError;
 use std::io;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    /// I/O or database-engine failure (including "database already open").
     #[error("store I/O error: {0}")]
     Io(String),
-    /// Data on disk could not be decoded or violates an invariant.
     #[error("corrupt data in table `{table}`: {detail}")]
     Corrupt { table: &'static str, detail: String },
-    /// The disk is full; the transaction was rolled back.
     #[error("disk full")]
     Full,
-    /// The store file belongs to a different mesh.
     #[error("store belongs to a different mesh")]
     WrongMesh,
-    /// A local write was refused because this node's own ops are not all back yet
-    /// (`vv[self] != next_seq - 1`, e.g. after `reset_to_empty` until the catch-up and the
-    /// re-applied export restore them; Ruling R18). Retry after re-bootstrap completes.
     #[error("store is re-bootstrapping: local writes wait until this node's own ops are restored")]
     Rebootstrapping,
-    /// A local write to namespace `ns` was refused: this store's scope
-    /// ([`crate::Store::scope`]) does not replicate it (sub-spec 8a §3). Nothing was written.
     #[error("namespace `{ns}` is outside this store's replication scope")]
     OutOfScope { ns: String },
-    /// The file was written by a Meshnode build with another store schema version.
     #[error(
         "data was written by an incompatible Meshnode version (store schema {found}, this build reads {supported}); install a matching version"
     )]

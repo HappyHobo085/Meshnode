@@ -1,5 +1,3 @@
-//! Reads: registers, keys, sets, namespace sizes.
-
 use crate::error::StoreError;
 use crate::keys::{self, ORIGIN_LEN, SEP};
 use crate::tables::{self, REG, RegRow, SET};
@@ -9,14 +7,12 @@ use mesh_proto::NodeId;
 use redb::{ReadableDatabase, ReadableTable};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// The winning register of a key, as stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegEntry {
     pub order: Vec<u8>,
     pub hlc: Hlc,
     pub origin: NodeId,
     pub seq: u64,
-    /// `None` is a tombstone.
     pub value: Option<Vec<u8>>,
 }
 
@@ -28,9 +24,6 @@ fn utf8(table: &'static str, b: &[u8]) -> Result<String, StoreError> {
     String::from_utf8(b.to_vec()).map_err(|_| StoreError::corrupt(table, "name is not UTF-8"))
 }
 
-/// Calls `f(ns, key, winner_origin, winner_row)` for each key whose `reg` rows lie in
-/// `[start, ..)` and start with `within`, in key order. Stops early when `f` returns `false`.
-/// `start` must be at a key boundary (a key's rows are never split by it).
 pub(crate) fn scan_reg_winners<T, F>(
     reg: &T,
     start: &[u8],
@@ -41,9 +34,7 @@ where
     T: ReadableTable<&'static [u8], &'static [u8]>,
     F: FnMut(&[u8], &[u8], NodeId, RegRow) -> Result<bool, StoreError>,
 {
-    /// Best row so far for the key whose rows are being scanned.
     struct Best {
-        /// `ns ‖ 0 ‖ key ‖ 0`.
         group: Vec<u8>,
         ns_len: usize,
         origin: NodeId,
@@ -98,7 +89,6 @@ where
     Ok(())
 }
 
-/// The winning register of `ns/key` in `reg` (read or write table), or `None`.
 pub(crate) fn reg_entry_in<T>(reg: &T, ns: &str, key: &str) -> Result<Option<RegEntry>, StoreError>
 where
     T: ReadableTable<&'static [u8], &'static [u8]>,
@@ -126,7 +116,6 @@ where
     }))
 }
 
-/// True if `member` is in `ns/set` according to `table` (read or write `set` table).
 pub(crate) fn set_contains_in<T>(
     table: &T,
     ns: &str,
@@ -154,7 +143,6 @@ where
     Ok(false)
 }
 
-/// Origins that added `member` to `ns/set` in `table`, ascending.
 pub(crate) fn set_member_origins_in<T>(
     table: &T,
     ns: &str,
@@ -184,8 +172,6 @@ where
     Ok(out)
 }
 
-/// Live keys of `ns` starting with `prefix` in `reg` (read or write table), sorted,
-/// strictly after `start_after` (which need not exist), at most `limit`.
 pub(crate) fn list_keys_in<T>(
     reg: &T,
     ns: &str,
@@ -219,12 +205,6 @@ where
     Ok(out)
 }
 
-/// Members of `ns/set` in `table` (read or write `set` table), byte-sorted, strictly
-/// after `start_after`, at most `limit`.
-///
-/// Rows are keyed `member ‖ origin`, so a member's rows can sort after a longer member
-/// that extends it; this scans every row of the set at or above `start_after` and keeps
-/// the `limit` smallest members.
 pub(crate) fn set_members_in<T>(
     table: &T,
     ns: &str,
@@ -266,19 +246,15 @@ where
 }
 
 impl<W: WallClock> Store<W> {
-    /// The live value of `ns/key`, or `None` if absent or deleted.
     pub fn get(&self, ns: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         Ok(self.get_entry(ns, key)?.and_then(|e| e.value))
     }
 
-    /// The winning register of `ns/key` (including tombstones), or `None` if never written.
     pub fn get_entry(&self, ns: &str, key: &str) -> Result<Option<RegEntry>, StoreError> {
         let tx = self.db.begin_read()?;
         reg_entry_in(&tx.open_table(REG)?, ns, key)
     }
 
-    /// Live keys of `ns` starting with `prefix`, sorted, strictly after `start_after`
-    /// (which need not exist), at most `limit`.
     pub fn list_keys(
         &self,
         ns: &str,
@@ -290,13 +266,11 @@ impl<W: WallClock> Store<W> {
         list_keys_in(&reg, ns, prefix, start_after, limit)
     }
 
-    /// True if `member` is in the add-only set `ns/set`.
     pub fn set_contains(&self, ns: &str, set: &str, member: &[u8]) -> Result<bool, StoreError> {
         let table = self.db.begin_read()?.open_table(SET)?;
         set_contains_in(&table, ns, set, member)
     }
 
-    /// Members of `ns/set`, byte-sorted, strictly after `start_after`, at most `limit`.
     pub fn set_members(
         &self,
         ns: &str,
@@ -308,7 +282,6 @@ impl<W: WallClock> Store<W> {
         set_members_in(&table, ns, set, start_after, limit)
     }
 
-    /// Origins that added `member` to the add-only set `ns/set`, ascending by id.
     pub fn set_member_origins(
         &self,
         ns: &str,
@@ -319,7 +292,6 @@ impl<W: WallClock> Store<W> {
         set_member_origins_in(&table, ns, set, member)
     }
 
-    /// Per namespace: total bytes of live register values plus distinct set members.
     pub fn namespace_sizes(&self) -> Result<BTreeMap<String, u64>, StoreError> {
         let tx = self.db.begin_read()?;
         let mut sizes: BTreeMap<String, u64> = BTreeMap::new();

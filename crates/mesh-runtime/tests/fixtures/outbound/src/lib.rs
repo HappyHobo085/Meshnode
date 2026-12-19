@@ -1,8 +1,3 @@
-//! Fetches `?url=<uri>` with an outgoing GET. Answers (always 200) with `<status> <body>`,
-//! or `error: <code>` when the request is refused or fails.
-//!
-//! Uses the raw `wasi:http` calls rather than `wstd`'s client: that one sends the request
-//! body concurrently and reports its I/O error instead of the host's refusal.
 use wasip2::http::outgoing_handler;
 use wasip2::http::types::{Fields, IncomingResponse, OutgoingRequest, Scheme};
 use wasip2::io::streams::StreamError;

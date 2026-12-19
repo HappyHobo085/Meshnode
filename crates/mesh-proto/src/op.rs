@@ -1,5 +1,3 @@
-//! Signed replication operations.
-
 use crate::ProtoError;
 use crate::ids::{MeshId, NodeId};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -140,12 +138,10 @@ thread_local! {
     static STASHED: RefCell<Option<ProtoError>> = const { RefCell::new(None) };
 }
 
-/// Takes the validation error recorded by the last failed `SignedOp` deserialization on this thread.
 pub(crate) fn take_stashed_error() -> Option<ProtoError> {
     STASHED.with(|s| s.borrow_mut().take())
 }
 
-/// Records `e` for [`take_stashed_error`] and returns its message for the serde error.
 pub(crate) fn stash_error(e: ProtoError) -> String {
     let msg = e.to_string();
     STASHED.with(|s| *s.borrow_mut() = Some(e));
@@ -165,7 +161,6 @@ impl TryFrom<RawSignedOp> for SignedOp {
     }
 }
 
-/// An op plus Ed25519 signature by `body.origin`. Deserialization validates the body.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "RawSignedOp")]
 pub struct SignedOp {
@@ -175,7 +170,6 @@ pub struct SignedOp {
 }
 
 impl SignedOp {
-    /// Signs `body`. (Serializing an `OpBody` cannot fail; a zero signature would fail verify.)
     pub fn sign(body: OpBody, key: &SigningKey) -> SignedOp {
         let sig = match body.signing_message() {
             Ok(m) => key.sign(&m).to_bytes(),

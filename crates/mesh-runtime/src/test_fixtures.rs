@@ -1,17 +1,8 @@
-//! Test-only (`test-hooks`): builds the guest fixtures in `tests/fixtures` (a separate cargo workspace) for
-//! `wasm32-wasip2` and hands out their bytes.
-//!
-//! The build runs once per test process into its own target dir under the workspace
-//! target (`fixtures`), so it never waits on the outer cargo's target-dir lock.
-//! An exclusive file lock serializes concurrent test binaries; whoever comes second finds
-//! the build up to date.
-
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-/// The bytes of fixture `<name>.wasm`.
 pub fn fixture(name: &str) -> Vec<u8> {
     let path = fixtures_dir().join(format!("{name}.wasm"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()))
@@ -27,9 +18,6 @@ fn build_fixtures() -> PathBuf {
     build_wasm(&manifest, "fixtures")
 }
 
-/// Builds the workspace at `manifest` for `wasm32-wasip2` (release) into
-/// `<workspace target>/<subdir>`; returns the directory holding
-/// the `.wasm` files.
 fn build_wasm(manifest: &Path, subdir: &str) -> PathBuf {
     let target = workspace_target_dir().join(subdir);
     std::fs::create_dir_all(&target).expect("create wasm target dir");
@@ -65,7 +53,6 @@ fn build_wasm(manifest: &Path, subdir: &str) -> PathBuf {
     target.join("wasm32-wasip2").join("release")
 }
 
-/// `<target>` from the test binary's path `<target>/<profile>/deps/<binary>`.
 fn workspace_target_dir() -> PathBuf {
     let exe = std::env::current_exe().expect("current test binary path");
     exe.ancestors()

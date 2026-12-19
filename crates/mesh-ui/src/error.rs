@@ -1,5 +1,3 @@
-//! `UiError`: what every command returns on failure.
-
 use mesh_admin::ErrorCode;
 use mesh_proto::RefuseReason;
 use serde::{Deserialize, Serialize};
@@ -24,7 +22,6 @@ pub enum UiErrorCode {
     Io,
 }
 
-/// Why an invite was refused (the admin `RefuseReason`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -61,7 +58,6 @@ pub struct UiError {
     pub reason: Option<JoinRefusalDto>,
 }
 
-/// English hint text for an error, written once here.
 pub fn hint_for(code: UiErrorCode, reason: Option<JoinRefusalDto>) -> Option<&'static str> {
     match (code, reason) {
         (UiErrorCode::JoinRefused, Some(JoinRefusalDto::Expired)) => {
@@ -107,7 +103,6 @@ impl UiError {
     }
 }
 
-/// The `Error { code, message }` of an admin response.
 impl From<(ErrorCode, String)> for UiError {
     fn from((code, message): (ErrorCode, String)) -> UiError {
         let (code, reason) = match code {

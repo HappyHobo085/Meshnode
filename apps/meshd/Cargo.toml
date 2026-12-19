@@ -53,8 +53,6 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [features]
-# Test-only helpers: `Daemon::start_with` (fast node timings, loopback binding, quick
-# deployer rescans).
 test-hooks = ["mesh-host/test-hooks"]
 
 [dev-dependencies]

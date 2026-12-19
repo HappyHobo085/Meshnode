@@ -1,5 +1,3 @@
-//! `httpfwd` serving and the forwarder (spec §3.2, §3.3) on small meshes.
-
 mod common;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,7 +32,6 @@ async fn deploy_counter(mesh: &Mesh, placement: Placement) {
         .unwrap();
 }
 
-/// Waits until node `i` has the manifest (any state but `NotDeployed`).
 async fn wait_manifest(mesh: &Mesh, i: usize) {
     let svcs = mesh.svcs(i);
     wait_for("manifest replicated", || async {
@@ -43,7 +40,6 @@ async fn wait_manifest(mesh: &Mesh, i: usize) {
     .await;
 }
 
-/// Waits until node `i` serves the service itself.
 async fn wait_active(mesh: &Mesh, i: usize) {
     let svcs = mesh.svcs(i);
     wait_for("service active", || async {
@@ -65,7 +61,6 @@ fn fwd_req(service: &str) -> ForwardRequest {
     }
 }
 
-/// Sends one raw `httpfwd` request from node `from` to node `to`.
 async fn raw_forward(mesh: &Mesh, from: usize, to: usize, req: &ForwardRequest) -> ForwardResponse {
     let conn = mesh.m[from]
         .node
@@ -272,20 +267,12 @@ async fn detached_handler_answers_retryable_503() {
     mesh.shutdown().await;
 }
 
-// ------------------------------------------------------------------- raw test handlers
-
-/// What a [`Raw`] handler answers to every request.
 #[derive(Debug)]
 enum Answer {
-    /// A length prefix just over `HTTPFWD_MAX_FRAME`, then a few bytes.
     Oversized,
-    /// A short frame of bytes that do not decode.
     Garbage,
-    /// Resets the stream without answering.
     Reset,
-    /// Records the request; answers 200 with hop-by-hop headers and `x-custom`.
     Record(Arc<Mutex<Vec<ForwardRequest>>>),
-    /// Reads the request and never answers (the stream stays open for a minute).
     Hang,
 }
 
@@ -348,7 +335,6 @@ fn raw(answer: Answer) -> Serve {
     raw_counted(answer).0
 }
 
-/// A raw handler and the count of requests it has read.
 fn raw_counted(answer: Answer) -> (Serve, Arc<AtomicU64>) {
     let seen = Arc::new(AtomicU64::new(0));
     (Serve::Raw(Arc::new(Raw(answer, seen.clone()))), seen)
@@ -439,7 +425,6 @@ async fn forward_oversized_response_rejected() {
     mesh.shutdown().await;
 }
 
-/// Places `counter` on `ids` and waits until node 1 sees it.
 async fn set_nodes(mesh: &Mesh, ids: Vec<NodeId>) {
     let want = Placement::Nodes(ids);
     mesh.svcs(0)
@@ -584,7 +569,6 @@ async fn hanging_connect_moves_on_after_the_connect_cap() {
     mesh.shutdown().await;
 }
 
-
 use mesh_gateway::Activity;
 use mesh_proto::PING_SERVICE;
 
@@ -668,7 +652,6 @@ async fn paused_answers_503_then_resumes() {
     mesh.shutdown().await;
 }
 
-/// Opens a stream to node 0, sends `bytes` raw, and finishes the stream.
 async fn raw_bytes(mesh: &Mesh, bytes: &[u8]) {
     let conn = mesh.m[1]
         .node
@@ -682,9 +665,6 @@ async fn raw_bytes(mesh: &Mesh, bytes: &[u8]) {
     let _ = timeout(T, recv.read_to_end(HTTPFWD_MAX_FRAME)).await;
 }
 
-/// The 30 s read/write timeouts are not exercised in real time here: a timed-out stream
-/// leaves through the same `ActivityGuard` drop as the error and reset paths below, which
-/// are, so `End` follows `Start` there too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn activity_start_end_balanced_on_success_error_and_timeout() {
     let mesh = mesh(vec![
@@ -757,9 +737,6 @@ async fn activity_start_end_balanced_on_success_error_and_timeout() {
     mesh.shutdown().await;
 }
 
-/// Sub-spec 8a §3 / ruling R8 (M3): a host whose store is not a full replica yet (a client
-/// upgrading to host, still Partial or re-bootstrapping) forwards instead of serving from
-/// it, although it is placed and active.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn partial_store_forwards_although_listed_as_host() {
     let mesh = mesh(vec![
@@ -781,10 +758,6 @@ async fn partial_store_forwards_although_listed_as_host() {
     mesh.shutdown().await;
 }
 
-/// Ruling R9: a host whose store is not a full replica (here Partial, as for a client
-/// re-invited as a host before its rebuild) answers forwarded requests with the retryable
-/// `503 Node re-bootstrapping`, not from its store, and the forwarder fails over to the
-/// next host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn forwarder_fails_over_from_a_host_that_is_not_full() {
     let mesh = mesh(vec![

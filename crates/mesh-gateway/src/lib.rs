@@ -1,5 +1,3 @@
-//! Meshnode gateway: `httpfwd` forwarding between nodes and the localhost HTTP server.
-
 mod config;
 mod error;
 mod forward;

@@ -3,10 +3,8 @@
   import type { HTMLButtonAttributes } from "svelte/elements";
 
   interface Props extends HTMLButtonAttributes {
-    /** primary: the one main action; secondary: default; ghost: low emphasis; danger: destructive. */
     variant?: "primary" | "secondary" | "ghost" | "danger";
     size?: "md" | "sm";
-    /** Shows a spinner and disables the button while an action runs. */
     busy?: boolean;
     block?: boolean;
     children: Snippet;

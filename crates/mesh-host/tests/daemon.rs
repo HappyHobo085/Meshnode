@@ -1,5 +1,3 @@
-//! Real daemons on temporary data directories, driven through their admin endpoints.
-
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::path::{Path, PathBuf};
@@ -18,10 +16,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{sleep, timeout};
 
-/// Limit for any single await.
 const T: Duration = Duration::from_secs(60);
 
-/// A loopback port nobody listens on right now.
 fn free_port() -> u16 {
     StdTcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -112,10 +108,6 @@ async fn uninitialised() -> D {
     start_in(tempfile::tempdir().unwrap(), test_config()).await
 }
 
-/// Starts a daemon with `make_cfg()` in a fresh data dir and runs Init. Init binds the
-/// gateway itself and, when the port is taken, leaves the node running with an error, so
-/// a `free_port` pick lost to a parallel test cannot be retried in place: stop that daemon
-/// and start over with a fresh config (up to 3 attempts in all).
 async fn init_with(name: &str, make_cfg: impl Fn() -> HostConfig) -> D {
     let mut attempt = 1;
     loop {
@@ -148,7 +140,6 @@ fn assert_error(r: &AdminResponse, want: ErrorCode) {
     }
 }
 
-/// Polls `cond` until it holds; panics after [`T`].
 async fn wait_for<F, Fut>(what: &str, mut cond: F)
 where
     F: FnMut() -> Fut,
@@ -161,7 +152,6 @@ where
     }
 }
 
-/// `(status, body)` of a GET through a gateway, with this Host header.
 async fn http_get(addr: SocketAddr, host: &str, path: &str) -> (u16, String) {
     let mut s = timeout(T, TcpStream::connect(addr)).await.unwrap().unwrap();
     let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
@@ -190,7 +180,6 @@ async fn invite(d: &D) -> String {
     }
 }
 
-/// A initialised, B joined through its daemon; both see each other online.
 async fn pair() -> (D, D) {
     let a = initialised("a").await;
     let b = uninitialised().await;
@@ -238,7 +227,6 @@ fn manifest_of(r: AdminResponse) -> mesh_proto::ServiceManifest {
     }
 }
 
-/// Every entry of the data directory, by name.
 fn entries(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
@@ -728,8 +716,6 @@ async fn start_on_incompatible_store_is_incompatible() {
     assert!(e.to_string().contains("store schema"), "{e}");
 }
 
-/// A `meshd.toml` this build cannot take (an unknown key, or a value a newer build may
-/// accept) is a refusal like incompatible data; failing to read it is not.
 #[test]
 fn unloadable_config_is_incompatible_but_unreadable_is_not() {
     let dir = tempfile::tempdir().unwrap();
@@ -844,7 +830,6 @@ async fn no_admin_socket_when_disabled() {
     timeout(T, daemon.shutdown()).await.unwrap();
 }
 
-/// The id of `d`'s peer, as hex.
 async fn peer_hex(d: &D) -> String {
     match d.req(AdminRequest::Members).await {
         AdminResponse::Members(m) => {
@@ -914,8 +899,6 @@ async fn probe_timeout_is_validated() {
     }
 }
 
-/// A client that leaves ends the probe: the daemon stops promptly and the probe does not
-/// keep it busy.
 #[tokio::test(flavor = "multi_thread")]
 async fn probe_stops_when_the_client_leaves() {
     let (a, b) = pair().await;
@@ -933,7 +916,6 @@ async fn probe_stops_when_the_client_leaves() {
     drop(b);
 }
 
-/// `Probe` streams over the in-process transport like `LogsTail`.
 #[tokio::test(flavor = "multi_thread")]
 async fn probe_streams_in_process() {
     let (a, _b) = pair().await;
@@ -952,9 +934,6 @@ async fn probe_streams_in_process() {
     }
 }
 
-/// Sub-spec 8a §3: a `mesh-host` daemon joined with a client ticket replicates only
-/// `_mesh`. Its gateway serves a deployed site by forwarding it to a host, and its store
-/// holds no service data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn meshd_client_role_does_not_store_service_data() {
     let a = initialised("a").await;
@@ -1038,8 +1017,6 @@ async fn meshd_client_role_does_not_store_service_data() {
     a.stop().await;
 }
 
-/// Ruling R6: `DeclareFresh` reaches the node (a founder has a full sync, so it is
-/// accepted) and needs a mesh.
 #[tokio::test]
 async fn declare_fresh_through_daemon() {
     let u = uninitialised().await;

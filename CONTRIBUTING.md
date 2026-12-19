@@ -10,7 +10,7 @@ words, and never crash-loops on it.
    `scripts/set-version.sh <x.y.z>`, which also writes `crates/mesh-ffi/Cargo.toml` and
    `apps/{desktop,android}/src-tauri/{Cargo.toml,tauri.conf.json}`. `scripts/check-version.sh`
    fails when the six disagree. Android's versionCode is derived by Tauri as
-   `major*1000000 + minor*1000 + patch` (limits in the `set-version.sh` header), so every release
+   `major*1000000 + minor*1000 + patch` (limits: `docs/reference/scripts.md`, `scripts/set-version.sh`), so every release
    needs a higher version than the last one installed.
 2. **On-disk formats.** Any change to how the store is written bumps
    `mesh_store::SCHEMA_VERSION` (`crates/mesh-store/src/tables.rs`). A store with a different

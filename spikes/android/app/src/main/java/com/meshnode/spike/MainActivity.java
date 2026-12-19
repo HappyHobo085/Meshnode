@@ -1,5 +1,4 @@
 package com.meshnode.spike;
-// THROWAWAY SPIKE: asks for notification permission + battery-optimisation exemption, then starts the service.
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;

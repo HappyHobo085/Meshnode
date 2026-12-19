@@ -574,6 +574,18 @@ A layer added to the global subscriber by [`init_with`] (e.g. Android's logcat).
 
 [`init`], with `extra` also receiving every event that passes the level filter.
 
+**`fn file_layer<S, W>(writer: W) -> impl Layer<S>`**
+
+The log file's `fmt` layer: no ANSI colours, span fields formatted by [`PlainFields`].
+
+**`struct PlainFields(DefaultFields);`**
+
+`DefaultFields` under its own type. `tracing-subscriber` caches a span's formatted fields
+in the span's extensions keyed by the field formatter's type, and the first layer to see
+the span fills that cache. With `DefaultFields` on both layers the file layer reused the
+stdout layer's ANSI-coloured fields, so escape codes landed in the log files. A distinct
+type gives the file layer its own uncoloured cache entry.
+
 **`pub(crate) async fn tail(`**
 
 Answers `LogsTail`: the last `lines` lines of the newest log file in `dir`, then, with

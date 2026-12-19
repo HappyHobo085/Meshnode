@@ -4,9 +4,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mesh_admin::{AdminResponse, ErrorCode, RequestIo};
+use tracing::Subscriber;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{Builder, Rotation};
+use tracing_subscriber::field::RecordFields;
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::fmt::format::{DefaultFields, FormatFields, Writer};
 use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
@@ -49,9 +54,7 @@ pub fn init_with(data_dir: &Path, level: &str, extra: Option<ExtraLayer>) -> Log
     match appender {
         Ok(appender) => {
             let (writer, guard) = tracing_appender::non_blocking(appender);
-            let file = tracing_subscriber::fmt::layer()
-                .with_ansi(false)
-                .with_writer(writer);
+            let file = file_layer(writer);
             let _ = tracing_subscriber::registry()
                 .with(extra)
                 .with(filter)
@@ -69,6 +72,25 @@ pub fn init_with(data_dir: &Path, level: &str, extra: Option<ExtraLayer>) -> Log
             tracing::warn!("cannot write log files in {}: {e}", dir.display());
             LoggingGuard { _file: None }
         }
+    }
+}
+
+fn file_layer<S, W>(writer: W) -> impl Layer<S>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    W: for<'w> MakeWriter<'w> + 'static,
+{
+    tracing_subscriber::fmt::layer()
+        .fmt_fields(PlainFields(DefaultFields::new()))
+        .with_ansi(false)
+        .with_writer(writer)
+}
+
+struct PlainFields(DefaultFields);
+
+impl<'w> FormatFields<'w> for PlainFields {
+    fn format_fields<R: RecordFields>(&self, writer: Writer<'w>, fields: R) -> std::fmt::Result {
+        self.0.format_fields(writer, fields)
     }
 }
 
@@ -242,6 +264,40 @@ mod tests {
             assert!(dirs.contains("iroh_blobs::store::gc=warn"), "{dirs}");
             EnvFilter::try_new(&dirs).unwrap();
         }
+    }
+
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn file_layer_has_no_ansi_beside_ansi_stdout() {
+        let out = Captured::default();
+        let sink = out.clone();
+        let stdout = tracing_subscriber::fmt::layer()
+            .with_ansi(true)
+            .with_writer(io::sink);
+        let subscriber = tracing_subscriber::registry()
+            .with(stdout)
+            .with(file_layer(move || sink.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            let span = tracing::info_span!("conn", remote = "peer1");
+            let _enter = span.enter();
+            tracing::info!(count = 3, "hello");
+        });
+        let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("conn{remote=\"peer1\"}"), "{text:?}");
+        assert!(text.contains("count=3"), "{text:?}");
+        assert!(!text.contains('\u{1b}'), "{text:?}");
     }
 
     #[test]
